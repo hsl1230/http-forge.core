@@ -45,6 +45,8 @@ export interface SuiteFlowNodeBase {
 export interface SuiteRequestNode extends SuiteFlowNodeBase {
     type: 'request';
     request: SuiteRequest;
+    /** Inline pre-request script executed before the request is sent. */
+    preRequestScript?: string[];
     /** Inline post-response script executed after the request completes. */
     postResponseScript?: string[];
 }
@@ -193,6 +195,8 @@ export interface TestSuite {
     ai_generated?: boolean;
     /** Phase 2a/2b drift hook: endpoint ids this suite was derived from */
     derived_from?: string[];
+    /** Pinned collection versions (collectionId -> version) for drift detection */
+    collectionVersions?: Record<string, string>;
     /** Creation timestamp */
     createdAt: number;
     /** Last update timestamp */
