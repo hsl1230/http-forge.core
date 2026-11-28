@@ -145,7 +145,6 @@ export class TestSuiteService implements ITestSuiteService {
                     const suiteJsonPath = path.join(fullPath, 'suite.json');
                     if (fs.existsSync(suiteJsonPath)) {
                         // Load as suite — don't treat as folder
-                        const subPath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
                         try {
                             const content = fs.readFileSync(suiteJsonPath, 'utf-8');
                             const raw = JSON.parse(content) as LegacySuiteFileData;
@@ -176,6 +175,9 @@ export class TestSuiteService implements ITestSuiteService {
                                 isTemporary: raw.isTemporary,
                                 ai_generated: raw.ai_generated === true,
                                 derived_from: Array.isArray(raw.derived_from) ? raw.derived_from as string[] : undefined,
+                                collectionVersions: raw.collectionVersions && typeof raw.collectionVersions === 'object'
+                                    ? raw.collectionVersions as Record<string, string>
+                                    : undefined,
                                 createdAt: raw.createdAt ?? Date.now(),
                                 updatedAt: raw.updatedAt ?? Date.now(),
                                 folderPath: relativePath || undefined,
@@ -231,6 +233,9 @@ export class TestSuiteService implements ITestSuiteService {
                             isTemporary: raw.isTemporary,
                             ai_generated: raw.ai_generated === true,
                             derived_from: Array.isArray(raw.derived_from) ? raw.derived_from as string[] : undefined,
+                            collectionVersions: raw.collectionVersions && typeof raw.collectionVersions === 'object'
+                                ? raw.collectionVersions as Record<string, string>
+                                : undefined,
                             createdAt: raw.createdAt ?? Date.now(),
                             updatedAt: raw.updatedAt ?? Date.now(),
                             folderPath: relativePath || undefined,
@@ -722,6 +727,7 @@ export class TestSuiteService implements ITestSuiteService {
             isTemporary: suite.isTemporary,
             ai_generated: suite.ai_generated,
             derived_from: suite.derived_from,
+            collectionVersions: suite.collectionVersions,
             createdAt: suite.createdAt ?? Date.now(),
             updatedAt: suite.updatedAt ?? Date.now()
         };
@@ -751,10 +757,18 @@ export class TestSuiteService implements ITestSuiteService {
                     if (entry.name === suite.id) {
                         const staleSuiteJson = path.join(full, 'suite.json');
                         const staleFlat = path.join(full, `${suite.id}.suite.json`);
-                        for (const stale of [staleSuiteJson, staleFlat]) {
-                            if (stale !== filePath && fs.existsSync(stale)) {
-                                fs.unlinkSync(stale);
+                        // Only delete a same-named directory's suite.json when it
+                        // really is this suite; a hand-created folder can share the name.
+                        if (staleSuiteJson !== filePath && fs.existsSync(staleSuiteJson)) {
+                            try {
+                                const raw = JSON.parse(fs.readFileSync(staleSuiteJson, 'utf-8'));
+                                if (raw?.id === suite.id) fs.unlinkSync(staleSuiteJson);
+                            } catch {
+                                // Unreadable — leave it for the user.
                             }
+                        }
+                        if (staleFlat !== filePath && fs.existsSync(staleFlat)) {
+                            fs.unlinkSync(staleFlat);
                         }
                     }
                     walkAndClean(full);

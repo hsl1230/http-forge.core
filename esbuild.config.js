@@ -61,7 +61,10 @@ const external = [
 // +2 KB for script variable-scope snapshots (collection/local writes surfaced to preview + hover)
 // +1 KB for execution-time external script/block materialization in multi-suite runs
 // (keeps suite loading lazy while still resolving per-suite files for composite runs).
-const SIZE_BUDGET_BYTES = 798 * 1024;
+// Raised to 802 KB (2026-11) for suite correctness fixes: collection version pin
+// persistence, folder-suite markdown lookup, request-node pre-script application,
+// and external-content ref normalization/sanitization (~1 KB minified).
+const SIZE_BUDGET_BYTES = 802 * 1024;
 
 async function build() {
   const commonConfig = {

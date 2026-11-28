@@ -50,6 +50,32 @@ type FlatRequestRef = {
 };
 
 /**
+ * Apply a script's `modifiedRequest` snapshot onto the request that is about to
+ * be sent. Shared by standalone pre-script nodes and request-node pre-scripts.
+ */
+function applyRequestOverrides(target: any, o: any): void {
+  if (!o || typeof o !== 'object') {
+    return;
+  }
+  if (o.url) target.url = o.url;
+  if (o.method) target.method = o.method;
+  if (o.headers && typeof o.headers === 'object') {
+    target.headers = { ...(target.headers ?? {}), ...o.headers };
+  }
+  if (o.body !== undefined) {
+    target.body = o.body === null
+      ? target.body
+      : (typeof o.body === 'string' ? { type: 'raw', format: 'json', content: o.body } : o.body);
+  }
+  if (o.query && typeof o.query === 'object') {
+    target.query = { ...(target.query ?? {}), ...o.query };
+  }
+  if (o.params && typeof o.params === 'object') {
+    target.params = { ...(target.params ?? {}), ...o.params };
+  }
+}
+
+/**
  * Executes a suite node graph against a resolved service container.
  *
  * The whole flow engine lives here so the public entry points in
@@ -146,7 +172,7 @@ export class SuiteExecutor {
       // External script file: relative to scripts/ directory. Accepts
       // "setup", "setup.js", "scripts/setup.js" — all resolve to scripts/setup.js.
       if (ref && !ref.includes('{{') && suiteDir) {
-        const scriptName = ref.replace(/\\/g, '/').replace(/^scripts\//, '').replace(/\.js$/, '') + '.js';
+        const scriptName = ref.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^scripts\//, '').replace(/\.js$/, '') + '.js';
         try {
           const scriptPath = path.join(suiteDir, 'scripts', scriptName);
           if (fs.existsSync(scriptPath)) {
@@ -165,7 +191,9 @@ export class SuiteExecutor {
       if (ref) {
         const library = suite?.scripts;
         if (library && typeof library === 'object') {
-          return (library as Record<string, unknown>)[ref];
+          const lib = library as Record<string, unknown>;
+          const canonical = ref.replace(/\\/g, '/').replace(/^\.\//, '');
+          return lib[ref] ?? lib[canonical] ?? lib[canonical.replace(/^scripts\//, '').replace(/\.js$/, '')];
         }
       }
 
@@ -411,7 +439,13 @@ export class SuiteExecutor {
       return [];
     }
 
-    async function executeRequestRef(iter: number, req: FlatRequestRef, blockLabel?: string): Promise<void> {
+    async function executeRequestRef(
+      iter: number,
+      req: FlatRequestRef,
+      blockLabel?: string,
+      node?: any,
+      preScripts?: unknown[]
+    ): Promise<void> {
       if (abortCtrl.signal.aborted) {
         return;
       }
@@ -470,22 +504,17 @@ export class SuiteExecutor {
 
       // Apply any request mutations captured from a preceding suite pre-script node.
       if (flowState.pendingRequestOverrides) {
-        const o = flowState.pendingRequestOverrides;
-        if (o.url) execReq.url = o.url;
-        if (o.method) execReq.method = o.method;
-        if (o.headers && typeof o.headers === 'object') {
-          execReq.headers = { ...(execReq.headers ?? {}), ...o.headers };
-        }
-        if (o.body !== undefined) {
-          execReq.body = o.body === null ? execReq.body : (typeof o.body === 'string' ? { type: 'raw', format: 'json', content: o.body } : o.body);
-        }
-        if (o.query && typeof o.query === 'object') {
-          execReq.query = { ...(execReq.query ?? {}), ...o.query };
-        }
-        if (o.params && typeof o.params === 'object') {
-          execReq.params = { ...(execReq.params ?? {}), ...o.params };
-        }
+        applyRequestOverrides(execReq, flowState.pendingRequestOverrides);
         flowState.pendingRequestOverrides = undefined;
+      }
+
+      // Run this request node's own pre-request scripts against the resolved
+      // request so their `modifiedRequest` mutations take effect before sending.
+      if (preScripts && preScripts.length > 0) {
+        const preResult = await runNodeScript(preScripts, node, iter, 'pre', { request: execReq as any });
+        if (preResult?.modifiedRequest) {
+          applyRequestOverrides(execReq, preResult.modifiedRequest);
+        }
       }
 
       const result: ExecutionResult = await executor.execute(execReq, toStringRecord(flowState.vars), abortCtrl.signal);
@@ -593,13 +622,11 @@ export class SuiteExecutor {
 
       if (isRequestNode(node)) {
         const req = toFlatRequestRef(node);
-        // Run suite-level pre-request script override (if any) before the request.
+        // Request-node pre-request scripts run inside executeRequestRef so they
+        // see the resolved request and their mutations are applied before send.
         const preScripts = Array.isArray(node?.preRequestScript) ? node.preRequestScript : (typeof node?.preRequestScript === 'string' ? [node.preRequestScript] : []);
-        if (preScripts.length > 0) {
-          await runNodeScript(preScripts, node, iter, 'pre');
-        }
         if (req) {
-          await executeRequestRef(iter, req, blockLabel);
+          await executeRequestRef(iter, req, blockLabel, node, preScripts);
         }
         // Run suite-level post-response script override (if any) after the request.
         const postScripts = Array.isArray(node?.postResponseScript) ? node.postResponseScript : (typeof node?.postResponseScript === 'string' ? [node.postResponseScript] : []);
@@ -619,7 +646,9 @@ export class SuiteExecutor {
         // Resolve external block: read the file at execution time so external
         // edits are reflected (no persistent content cache).
         let blockNodes = thenNodes;
-        if (node.storage === 'external' && node.blockRef && suiteDir) {
+        // `blockRef` only exists for external blocks; a missing `storage` is a
+        // legacy external block, only an explicit `inline` keeps nodes in JSON.
+        if (node.storage !== 'inline' && node.blockRef && suiteDir) {
           try {
             const ref = String(node.blockRef).replace(/\\/g, '/').replace(/^\.\//, '');
             const blockRef = ref.startsWith('blocks/')

@@ -278,4 +278,70 @@ describe('TestSuiteService storage modes', () => {
         expect(saved.nodes[0].scriptRef).toBe('shared');
         expect(saved.scripts.shared).toBe('console.log(2);');
     });
+
+    it('round-trips collection version pins through save and load', async () => {
+        const { service, suitesDir } = makeService();
+        await service.updateSuite(suite('pins', 'Pinned', {
+            collectionVersions: { content: '2.3.0' },
+        }));
+
+        expect(readSuiteJson(suitesDir, 'pins').collectionVersions).toEqual({ content: '2.3.0' });
+
+        service.loadSuites();
+        const loaded = await service.getSuite('pins');
+        expect(loaded!.collectionVersions).toEqual({ content: '2.3.0' });
+    });
+
+    it('moves external scripts back inline when the ref is path-like', async () => {
+        for (const [index, ref] of ['setup.js', 'scripts/setup.js'].entries()) {
+            const { service, suitesDir } = makeService();
+            const id = `pathlike-${index}`;
+            fs.mkdirSync(path.join(suitesDir, id, 'scripts'), { recursive: true });
+            fs.writeFileSync(path.join(suitesDir, id, 'scripts', 'setup.js'), 'let y = 2;', 'utf-8');
+            fs.writeFileSync(path.join(suitesDir, id, 'suite.json'), JSON.stringify(suite(id, id, {
+                nodes: [{ type: 'script', name: 'Setup', storage: 'external', scriptRef: ref }],
+            })), 'utf-8');
+
+            service.loadSuites();
+            const loaded = await service.getSuite(id);
+            (loaded!.nodes[0] as any).storage = 'inline';
+            await service.updateSuite(loaded!);
+
+            const saved = readSuiteJson(suitesDir, id);
+            expect(saved.nodes[0]).toMatchObject({ storage: 'inline', script: 'let y = 2;' });
+            expect(saved.nodes[0].scriptRef).toBeUndefined();
+            expect(fs.existsSync(path.join(suitesDir, id, 'scripts', 'setup.js'))).toBe(false);
+        }
+    });
+
+    it('keeps an explicitly inline script inline when its ref looks like a file', async () => {
+        const { service, suitesDir } = makeService();
+        const node = { type: 'script', name: 'Setup', storage: 'inline', scriptRef: 'setup.js', script: 'inline();' };
+        await service.updateSuite(suite('inline-pathlike', 'Inline', { nodes: [node] }));
+
+        expect(fs.existsSync(path.join(suitesDir, 'inline-pathlike', 'scripts', 'setup.js'))).toBe(false);
+        const saved = readSuiteJson(suitesDir, 'inline-pathlike');
+        expect(saved.nodes[0].script).toBe('inline();');
+        expect(saved.nodes[0].storage).toBe('inline');
+        expect(saved.nodes[0].scriptRef).toBeUndefined();
+    });
+
+    it('materializes ./ refs and legacy external blocks without a storage flag', () => {
+        const { suitesDir } = makeService();
+        const suiteDir = path.join(suitesDir, 's-dot');
+        fs.mkdirSync(path.join(suiteDir, 'scripts'), { recursive: true });
+        fs.mkdirSync(path.join(suiteDir, 'blocks'), { recursive: true });
+        fs.writeFileSync(path.join(suiteDir, 'scripts', 'setup.js'), 'dot();', 'utf-8');
+        fs.writeFileSync(path.join(suiteDir, 'blocks', 'legacy.block.json'), JSON.stringify({
+            id: 'legacy', name: 'Legacy', nodes: [{ type: 'script', script: 'legacy();' }],
+        }), 'utf-8');
+
+        const resolved = materializeExternalContent([
+            { type: 'script', storage: 'external', scriptRef: './scripts/setup.js' },
+            { type: 'block', blockRef: 'legacy', nodes: [] },
+        ], suiteDir);
+
+        expect(resolved[0].script).toBe('dot();');
+        expect(resolved[1].nodes).toHaveLength(1);
+    });
 });

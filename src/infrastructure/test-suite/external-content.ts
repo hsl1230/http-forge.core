@@ -26,19 +26,26 @@ export function resolveSuiteDirectory(
         : path.join(suitesDir, suite.id);
 }
 
+/** Drop `.`/`..` segments so a ref can never escape its `scripts/`/`blocks/` root. */
+function sanitizeRefSegments(name: string): string {
+    return name.split('/').filter(part => part && part !== '.' && part !== '..').join('/');
+}
+
 /** Normalize a script ref to `scripts/{name}.js`. */
 export function normalizeScriptRef(ref: string): string {
-    const name = ref.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^scripts\//, '').replace(/\.js$/, '');
+    const name = sanitizeRefSegments(
+        ref.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^scripts\//, '').replace(/\.js$/, '')
+    );
     return name ? `scripts/${name}.js` : '';
 }
 
 /** Normalize a block ref to `blocks/{name}.block.json`. */
 export function normalizeBlockRef(ref: string): string {
     const normalized = ref.replace(/\\/g, '/').replace(/^\.\//, '');
-    if (normalized.startsWith('blocks/')) {
-        return normalized.endsWith('.block.json') ? normalized : `${normalized}.block.json`;
-    }
-    return `blocks/${normalized.replace(/\.block\.json$/, '')}.block.json`;
+    const name = normalized.startsWith('blocks/')
+        ? normalized.slice('blocks/'.length).replace(/\.block\.json$/, '')
+        : normalized.replace(/\.block\.json$/, '');
+    return `blocks/${sanitizeRefSegments(name)}.block.json`;
 }
 
 function isPathLikeScriptRef(ref: string): boolean {
@@ -67,7 +74,11 @@ export function persistExternalContent(
             if (node?.type === 'script') {
                 const rawRef = typeof node.scriptRef === 'string' ? node.scriptRef.trim() : '';
                 const explicitExternal = node.storage === 'external';
-                if (rawRef && (explicitExternal || isPathLikeScriptRef(rawRef))) {
+                const explicitInline = node.storage === 'inline';
+                // Path-like refs are treated as external for legacy nodes that
+                // predate the `storage` flag, but an explicit `inline` choice must
+                // win so the switch-back moves the file content into the node.
+                if (rawRef && (explicitExternal || (!explicitInline && isPathLikeScriptRef(rawRef)))) {
                     const canonical = normalizeScriptRef(rawRef);
                     const scriptPath = path.join(suiteDir, canonical);
                     fs.mkdirSync(path.dirname(scriptPath), { recursive: true });
@@ -140,7 +151,9 @@ export function persistExternalContent(
 
     const persistBlocks = (list: any[]) => {
         for (const node of list || []) {
-            if (node?.type === 'block' && node.storage === 'external' && node.blockRef) {
+            // `blockRef` only exists for external blocks. A missing `storage` is
+            // a legacy external block; only an explicit `inline` moves it back.
+            if (node?.type === 'block' && node.storage !== 'inline' && node.blockRef) {
                 const blockRef = normalizeBlockRef(node.blockRef);
                 node.blockRef = blockRef;
                 const blockPath = path.join(suiteDir, blockRef);
@@ -165,7 +178,8 @@ export function persistExternalContent(
                     nodes: blockNodes,
                 }, null, 2), 'utf-8');
                 node.nodes = [];
-            } else if (node?.type === 'block' && node.storage !== 'external' && node.blockRef) {
+                node.storage = 'external';
+            } else if (node?.type === 'block' && node.storage === 'inline' && node.blockRef) {
                 const blockRef = normalizeBlockRef(node.blockRef);
                 const blockPath = path.join(suiteDir, blockRef);
                 if ((!node.nodes || node.nodes.length === 0) && fs.existsSync(blockPath)) {
@@ -217,8 +231,9 @@ export function materializeExternalContent(
         const n: any = { ...node };
 
         if (n.type === 'script' && n.script === undefined && typeof n.scriptRef === 'string') {
-            const ref = n.scriptRef.trim().replace(/\\/g, '/');
-            const lib = scripts?.[n.scriptRef] ?? scripts?.[ref];
+            const ref = n.scriptRef.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+            const canonical = normalizeScriptRef(ref);
+            const lib = scripts?.[n.scriptRef] ?? scripts?.[ref] ?? (canonical ? scripts?.[canonical] : undefined);
             if (typeof lib === 'string') {
                 n.script = lib;
             } else if (suiteDir) {
@@ -231,7 +246,7 @@ export function materializeExternalContent(
             }
         }
 
-        if (n.type === 'block' && n.storage === 'external' && n.blockRef && suiteDir) {
+        if (n.type === 'block' && n.storage !== 'inline' && n.blockRef && suiteDir) {
             const ref = String(n.blockRef).replace(/\\/g, '/').replace(/^\.\//, '');
             const rel = ref.startsWith('blocks/')
                 ? (ref.endsWith('.block.json') ? ref : `${ref}.block.json`)

@@ -9,6 +9,7 @@
  */
 
 import * as fsp from 'fs/promises';
+import type { Dirent } from 'fs';
 import * as path from 'path';
 import {
     FullResultDetails,
@@ -69,15 +70,10 @@ export class MarkdownSummaryGenerator {
         // Try to load suite definition (if suitesPath was provided)
         let suiteDef: any = undefined;
         if (this.suitesPath) {
-            // New format: <suites>/<id>/suite.json — legacy: <suites>/<id>.suite.json
-            const candidates = [
-                path.join(this.suitesPath, suiteId, 'suite.json'),
-                path.join(this.suitesPath, `${suiteId}.suite.json`),
-            ];
-            for (const suiteFile of candidates) {
+            const suiteFile = await this.findSuiteDefinitionFile(this.suitesPath, suiteId);
+            if (suiteFile) {
                 try {
                     suiteDef = JSON.parse(await fsp.readFile(suiteFile, 'utf-8'));
-                    break;
                 } catch {
                     suiteDef = undefined;
                 }
@@ -88,6 +84,53 @@ export class MarkdownSummaryGenerator {
         const outputPath = path.join(runDir, 'run-summary.md');
         await fsp.writeFile(outputPath, md, 'utf-8');
         return outputPath;
+    }
+
+    /**
+     * Locate the suite definition for a run. Suites may live in a folder
+     * (`<suites>/<folder...>/<id>/suite.json`), at the root, or as a legacy flat
+     * file, so fall back to a bounded recursive search by directory name.
+     */
+    private async findSuiteDefinitionFile(root: string, suiteId: string): Promise<string | undefined> {
+        const direct = [
+            path.join(root, suiteId, 'suite.json'),
+            path.join(root, `${suiteId}.suite.json`),
+        ];
+        for (const candidate of direct) {
+            try {
+                await fsp.access(candidate);
+                return candidate;
+            } catch {
+                // keep looking
+            }
+        }
+
+        const walk = async (dir: string): Promise<string | undefined> => {
+            let entries: Dirent[];
+            try {
+                entries = await fsp.readdir(dir, { withFileTypes: true });
+            } catch {
+                return undefined;
+            }
+            for (const entry of entries) {
+                if (!entry.isDirectory()) continue;
+                const full = path.join(dir, entry.name);
+                if (entry.name === suiteId) {
+                    const suiteFile = path.join(full, 'suite.json');
+                    try {
+                        await fsp.access(suiteFile);
+                        return suiteFile;
+                    } catch {
+                        // fall through and recurse
+                    }
+                }
+                const found = await walk(full);
+                if (found) return found;
+            }
+            return undefined;
+        };
+
+        return walk(root);
     }
 
     private async loadAllSummaries(runDir: string, totalPages: number): Promise<ResultSummary[]> {
