@@ -5,6 +5,16 @@ All notable changes to @http-forge/core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.1.1 - 2026-11-28
+
+### Fixed
+
+- Suites persist and reload `collectionVersions` pins, so collection-version drift detection works and pins survive a save.
+- External → inline script switches now work for path-like refs (`setup.js`, `scripts/setup.js`); an explicit inline node is never auto-externalized.
+- Request-node `preRequestScript` mutations are applied to the resolved request before it is sent.
+- `run-summary.md` finds suite definitions stored under a suite folder, and stale cleanup only deletes a `suite.json` whose `id` matches the suite being saved.
+- External refs are normalized consistently in materialization and execution (`./` stripped, `.`/`..` segments dropped).
+
 ## 1.1.0 - 2026-11-27
 
 ### Added
@@ -41,11 +51,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Existing external script files are treated as the source of truth and are never overwritten by a stale inline library copy.
 - Multi-suite runs resolve each suite's external `scripts/` and `blocks/` content at execution time.
 - The suite watcher now reacts to `suite.json`, legacy `*.suite.json`, and `scripts/`/`blocks/` changes.
-- Suites persist and reload `collectionVersions` pins, so collection-version drift detection works and pins survive a save.
-- External → inline script switches now work for path-like refs (`setup.js`, `scripts/setup.js`); an explicit inline node is never auto-externalized.
-- Request-node `preRequestScript` mutations are applied to the resolved request before it is sent.
-- `run-summary.md` finds suite definitions stored under a suite folder, and stale cleanup only deletes a `suite.json` whose `id` matches the suite being saved.
-- External refs are normalized consistently in materialization and execution (`./` stripped, `.`/`..` segments dropped).
 
 ## 1.0.9 - 2026-11-25
 
