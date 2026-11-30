@@ -136,6 +136,11 @@ assets/
   external block writes nested external scripts/blocks and clears inline content.
   Existing external script files are the source of truth and are never
   overwritten by stale inline-library copies.
+- Request nodes reference a collection request. Per-request scripts live in the
+  request's own `scripts/` (collection request or suite request copy); request
+  nodes do not support `preRequestScript`/`postResponseScript`. Use a `script`
+  node with `phase: "pre"` or `phase: "post"` for suite-level setup/teardown or
+  variable capture.
 - Do not edit generated run history/results; they live under `.http-forge/.cache/`.
 
 ---

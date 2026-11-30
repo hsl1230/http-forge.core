@@ -79,6 +79,63 @@ describe('TestSuiteService storage modes', () => {
         expect(saved.scripts?.['setup']).toBeUndefined();
     });
 
+    it('migrates legacy request-node scripts to adjacent script nodes', async () => {
+        const { service, suitesDir } = makeService();
+        const legacy = suite('legacy-scripts', 'Legacy Scripts', {
+            nodes: [{
+                type: 'request',
+                name: 'Login',
+                request: {
+                    collectionId: 'c1',
+                    collectionName: 'C',
+                    requestId: 'r1',
+                    name: 'Login',
+                    method: 'POST',
+                    folderPath: '',
+                },
+                preRequestScript: ["pm.variables.set('before', true);"],
+                postResponseScript: ["pm.variables.set('after', pm.response.code);"],
+            }, {
+                type: 'request',
+                name: 'Gated',
+                condition: "!!pm.variables.get('token')",
+                request: {
+                    collectionId: 'c1',
+                    collectionName: 'C',
+                    requestId: 'r2',
+                    name: 'Gated',
+                    method: 'GET',
+                    folderPath: '',
+                },
+                preRequestScript: ["pm.variables.set('gatedBefore', true);"],
+                postResponseScript: ["pm.variables.set('gatedAfter', true);"],
+            }],
+        });
+        fs.mkdirSync(path.join(suitesDir, 'legacy-scripts'), { recursive: true });
+        fs.writeFileSync(path.join(suitesDir, 'legacy-scripts', 'suite.json'), JSON.stringify(legacy), 'utf-8');
+
+        service.loadSuites();
+        const loaded = await service.getSuite('legacy-scripts');
+        expect(loaded?.nodes.map((node) => node.type)).toEqual(['script', 'request', 'script', 'block']);
+        expect((loaded?.nodes[0] as any).phase).toBe('pre');
+        expect((loaded?.nodes[0] as any).script).toContain("set('before'");
+        expect((loaded?.nodes[2] as any).phase).toBe('post');
+        expect((loaded?.nodes[2] as any).script).toContain("set('after'");
+
+        const gatedBlock = loaded?.nodes[3] as any;
+        expect(gatedBlock.condition).toBe("!!pm.variables.get('token')");
+        expect(gatedBlock.nodes.map((node: any) => node.type)).toEqual(['script', 'request', 'script']);
+        expect(gatedBlock.nodes[1].condition).toBeUndefined();
+
+        await service.updateSuite(loaded!);
+        const saved = readSuiteJson(suitesDir, 'legacy-scripts');
+        expect(saved.nodes.map((node: any) => node.type)).toEqual(['script', 'request', 'script', 'block']);
+        expect(saved.nodes[1].preRequestScript).toBeUndefined();
+        expect(saved.nodes[1].postResponseScript).toBeUndefined();
+        expect(saved.nodes[3].nodes[1].preRequestScript).toBeUndefined();
+        expect(saved.nodes[3].nodes[1].postResponseScript).toBeUndefined();
+    });
+
     it('loads external scripts lazily and moves content back inline on switch', async () => {
         const { service, suitesDir } = makeService();
         fs.mkdirSync(path.join(suitesDir, 's2', 'scripts'), { recursive: true });

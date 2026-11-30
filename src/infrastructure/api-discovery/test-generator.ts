@@ -2,16 +2,16 @@
  * Phase 2a — Test generation (L4).
  *
  * Generates a runnable `.suite.json` (a `TestSuite`) from discovered endpoints.
- * One request node per endpoint, each with a post-response script asserting the
- * discovered status code. Generated artifacts are tagged `ai_generated: true`
- * and `derived_from: <endpointId>` — the Phase 2b drift hook.
+ * One request node per endpoint; callers write the generated status assertion
+ * into the request's own post-response script. Generated artifacts are tagged
+ * `ai_generated: true` and `derived_from: <endpointId>` — the Phase 2b drift hook.
  *
  * Requests referenced by the suite must already exist in the target collection
  * (created from the endpoint via `create_request_from_endpoint` semantics);
  * this module only performs the discovery → suite mapping.
  */
 
-import { DEFAULT_SUITE_CONFIG, SuiteRequestNode, TestSuite } from '../test-suite/interfaces';
+import { DEFAULT_SUITE_CONFIG, SuiteFlowNode, TestSuite } from '../test-suite/interfaces';
 import type { DiscoveredApi } from './types';
 
 /**
@@ -50,6 +50,37 @@ export function suiteIdFromName(name: string): string {
 }
 
 /**
+ * Build the post-response assertion script for a discovered endpoint. Callers
+ * write it into the request's own `scripts.postResponse` so it runs with the
+ * request result (and counts toward pass/fail).
+ */
+export function buildStatusAssertionScript(
+  endpoint: DiscoveredApi,
+  assertBodySchema = false
+): string {
+  const statusCode = endpoint.responses?.[0]?.statusCode ?? 200;
+  const lines = [
+    'const code = pm.response.code || 0;',
+    `pm.test('status is ${statusCode}', function () {`,
+    `  pm.expect(code).to.eq(${statusCode});`,
+    '});',
+  ];
+
+  if (assertBodySchema && endpoint.responses?.[0]?.body?.schema) {
+    const schema = endpoint.responses[0].body.schema as { type?: string };
+    if (schema?.type === 'array') {
+      lines.push(
+        "pm.test('response body is a JSON array', function () {",
+        '  pm.expect(Array.isArray(pm.response.json())).to.eq(true);',
+        '});',
+      );
+    }
+  }
+
+  return lines.join('\n');
+}
+
+/**
  * Generate a TestSuite from discovered endpoints.
  */
 export function generateSuiteFromEndpoints(
@@ -57,33 +88,13 @@ export function generateSuiteFromEndpoints(
   options: GenerateSuiteOptions
 ): GenerateSuiteResult {
   const name = options.name ?? 'Generated from discovery';
-  const nodes: SuiteRequestNode[] = [];
+  const nodes: SuiteFlowNode[] = [];
   const derived: GenerateSuiteResult['derived'] = [];
   const folderPath = options.folderPath ?? '';
 
   for (const ep of endpoints) {
     const requestName = ep.source?.symbolName
       || `${ep.method || 'GET'} ${ep.pathExpression}`;
-    const statusCode = ep.responses?.[0]?.statusCode ?? 200;
-
-    const postResponseScript = [
-      'const code = lastResult?.response?.status || 0;',
-      `pm.test('status is ${statusCode}', function () {`,
-      `  pm.expect(code).to.eq(${statusCode});`,
-      '});',
-    ];
-
-    if (options.assertBodySchema && ep.responses?.[0]?.body?.schema) {
-      const schema = ep.responses[0].body.schema as { type?: string };
-      if (schema?.type === 'array') {
-        postResponseScript.push(
-          "pm.test('response body is a JSON array', function () {",
-          "  const body = (() => { try { return JSON.parse(lastResult?.response?.body || '[]'); } catch { return null; } })();",
-          '  pm.expect(Array.isArray(body)).to.eq(true);',
-          '});',
-        );
-      }
-    }
 
     nodes.push({
       type: 'request',
@@ -98,7 +109,6 @@ export function generateSuiteFromEndpoints(
         enabled: true,
         description: `Generated from ${ep.framework} endpoint (confidence: ${ep.confidence}).`,
       },
-      postResponseScript,
     });
 
     derived.push({

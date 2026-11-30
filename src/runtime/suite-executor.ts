@@ -494,9 +494,7 @@ export class SuiteExecutor {
     async function executeRequestRef(
       iter: number,
       req: SuiteRequest,
-      blockLabel?: string,
-      node?: any,
-      preScripts?: unknown[]
+      blockLabel?: string
     ): Promise<string | null | undefined> {
       if (abortCtrl.signal.aborted) {
         return undefined;
@@ -589,26 +587,10 @@ export class SuiteExecutor {
         flowState.pendingRequestOverrides = undefined;
       }
 
-      let nextRequest: string | null | undefined;
-
-      // Run this request node's own pre-request scripts against the resolved
-      // request so their `modifiedRequest` mutations take effect before sending.
-      if (preScripts && preScripts.length > 0) {
-        const preResult = await runNodeScript(preScripts, node, iter, 'pre', { request: execReq as any });
-        if (preResult?.modifiedRequest) {
-          applyRequestOverrides(execReq, preResult.modifiedRequest);
-        }
-        if (preResult?.nextRequest !== undefined) {
-          nextRequest = preResult.nextRequest;
-        }
-      }
-
       const result: ExecutionResult = await executor.execute(execReq, toStringRecord(flowState.vars), abortCtrl.signal);
       flowState.lastResult = result;
 
-      if (result.nextRequest !== undefined) {
-        nextRequest = result.nextRequest;
-      }
+      const nextRequest = result.nextRequest;
 
       if (result.modifiedVariables && typeof result.modifiedVariables === 'object') {
         // `modifiedVariables` is a full local snapshot from the script session.
@@ -747,23 +729,9 @@ export class SuiteExecutor {
 
       if (isRequestNode(node)) {
         const req = toFlatRequestRef(node);
-        // Request-node pre-request scripts run inside executeRequestRef so they
-        // see the resolved request and their mutations are applied before send.
-        const preScripts = Array.isArray(node?.preRequestScript) ? node.preRequestScript : (typeof node?.preRequestScript === 'string' ? [node.preRequestScript] : []);
-        let jumpTo = req
-          ? await executeRequestRef(iter, req, blockLabel, node, preScripts)
+        const jumpTo = req
+          ? await executeRequestRef(iter, req, blockLabel)
           : undefined;
-        // Run suite-level post-response script override (if any) after the request.
-        const postScripts = Array.isArray(node?.postResponseScript) ? node.postResponseScript : (typeof node?.postResponseScript === 'string' ? [node.postResponseScript] : []);
-        if (postScripts.length > 0 && flowState.lastResult) {
-          const post = await runNodeScript(postScripts, node, iter, 'post', {
-            response: toResponseContext(flowState.lastResult),
-            request: flowState.lastResult.executedRequest as any,
-          });
-          if (post.nextRequest !== undefined) {
-            jumpTo = post.nextRequest;
-          }
-        }
         return { jumpTo };
       }
 

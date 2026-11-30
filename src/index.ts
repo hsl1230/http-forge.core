@@ -352,6 +352,7 @@ export { loadHybridSeedEndpoints } from './infrastructure/api-discovery/seed-loa
 export { collectSourceFiles } from './infrastructure/api-discovery/source-files';
 export { SpringDiscoveryProvider } from './infrastructure/api-discovery/spring/spring-discovery-provider';
 export {
+    buildStatusAssertionScript,
     generateFlowFromEndpoints, generateSuiteFromEndpoints,
     suiteIdFromName
 } from './infrastructure/api-discovery/test-generator';

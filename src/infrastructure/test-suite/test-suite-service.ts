@@ -14,6 +14,7 @@ import {
 import { generateId } from '../../utils/helpers';
 import { IConfigService } from '../config';
 import { persistExternalContent } from './external-content';
+import { migrateLegacyNodeScripts } from './legacy-node-scripts';
 import {
     DEFAULT_SUITE_CONFIG,
     ITestSuiteService,
@@ -149,14 +150,16 @@ export class TestSuiteService implements ITestSuiteService {
                             const content = fs.readFileSync(suiteJsonPath, 'utf-8');
                             const raw = JSON.parse(content) as LegacySuiteFileData;
                             // Process same as .suite.json
-                            const nodes = Array.isArray(raw.nodes) && raw.nodes.length > 0
-                                ? raw.nodes
-                                : (Array.isArray(raw.requests) ? raw.requests : []).map((req: SuiteRequest): SuiteRequestNode => ({
-                                    type: 'request',
-                                    name: req.description || req.name,
-                                    request: req,
-                                    enabled: req.enabled !== false
-                                }));
+                            const nodes = migrateLegacyNodeScripts(
+                                Array.isArray(raw.nodes) && raw.nodes.length > 0
+                                    ? raw.nodes
+                                    : (Array.isArray(raw.requests) ? raw.requests : []).map((req: SuiteRequest): SuiteRequestNode => ({
+                                        type: 'request',
+                                        name: req.description || req.name,
+                                        request: req,
+                                        enabled: req.enabled !== false
+                                    }))
+                            );
                             const suite: TestSuite = {
                                 id: raw.id,
                                 name: raw.name,
@@ -198,14 +201,16 @@ export class TestSuiteService implements ITestSuiteService {
                         const content = fs.readFileSync(fullPath, 'utf-8');
                         const raw = JSON.parse(content) as LegacySuiteFileData;
 
-                        const nodes = Array.isArray(raw.nodes) && raw.nodes.length > 0
-                            ? raw.nodes
-                            : (Array.isArray(raw.requests) ? raw.requests : []).map((req: SuiteRequest): SuiteRequestNode => ({
-                                type: 'request',
-                                name: req.description || req.name,
-                                request: req,
-                                enabled: req.enabled !== false
-                            }));
+                        const nodes = migrateLegacyNodeScripts(
+                            Array.isArray(raw.nodes) && raw.nodes.length > 0
+                                ? raw.nodes
+                                : (Array.isArray(raw.requests) ? raw.requests : []).map((req: SuiteRequest): SuiteRequestNode => ({
+                                    type: 'request',
+                                    name: req.description || req.name,
+                                    request: req,
+                                    enabled: req.enabled !== false
+                                }))
+                        );
 
                         const suite: TestSuite = {
                             id: raw.id,
@@ -716,13 +721,14 @@ export class TestSuiteService implements ITestSuiteService {
         const filePath = path.join(suiteDir, 'suite.json');
         const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
 
+        const normalizedNodes = migrateLegacyNodeScripts(suite.nodes);
         const normalizedSuite = {
             $schema: 'https://raw.githubusercontent.com/hsl1230/http-forge/main/resources/suite.schema.json',
             id: suite.id,
             name: suite.name,
             description: suite.description,
             scripts: suite.scripts,
-            nodes: Array.isArray(suite.nodes) ? suite.nodes : [],
+            nodes: normalizedNodes,
             config: suite.config ?? { ...DEFAULT_SUITE_CONFIG },
             isTemporary: suite.isTemporary,
             ai_generated: suite.ai_generated,
@@ -734,7 +740,9 @@ export class TestSuiteService implements ITestSuiteService {
 
         // Move external script/block content out of the JSON and into files
         // beside the suite, or move it back inline when switched.
-        persistExternalContent(suite.nodes, suiteDir, suite.scripts);
+        persistExternalContent(normalizedNodes, suiteDir, suite.scripts);
+        // Keep the in-memory suite aligned with the migrated/persisted nodes.
+        suite.nodes = normalizedNodes;
 
         const content = JSON.stringify(normalizedSuite, null, 2);
         fs.writeFileSync(tempPath, content, 'utf-8');

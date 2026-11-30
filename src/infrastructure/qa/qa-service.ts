@@ -16,6 +16,7 @@ import type { ITestSuiteService } from '../test-suite/interfaces';
 import type { DiscoveryConfig } from '../config';
 import {
     ApiDiscoveryService,
+    buildStatusAssertionScript,
     computeProjectFreshness,
     detectProjectDrift,
     endpointToCreateRequestOptions,
@@ -291,9 +292,10 @@ export async function runQaCheck(
                         `Pass --base-url or re-run with --dry-run to preview.`
                     );
                 }
-                const req = await services.collection.createRequest(
-                    endpointToCreateRequestOptions(ep, col.id, baseUrl)
-                );
+                const req = await services.collection.createRequest({
+                    ...endpointToCreateRequestOptions(ep, col.id, baseUrl),
+                    scripts: { postResponse: buildStatusAssertionScript(ep, options.assertBodySchema === true) },
+                });
                 if (req.type !== 'request') {
                     throw new Error(`QA check produced a non-request item for endpoint ${key}.`);
                 }

@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `runSuite` resolves suite requests through `TestSuiteStore`, so folder-based suites execute their embedded request copies and request-level scripts.
 - Data-driven runs require `concurrency: 1` and merge each data row into local variables for that iteration.
+- API discovery/architect suites now write generated status assertions to the request's own post-response script; workflow discovery emits producer request → capture script → gate. The `.http-forge/AGENTS.md` template is v9 and documents the single request-level script layer.
+
+### Removed
+
+- `SuiteRequestNode.preRequestScript` / `postResponseScript` are removed. Per-request scripts live in the request's own `scripts/` (collection request or suite request copy); suite-level logic uses `script` nodes. Legacy node-level fields are migrated to adjacent `script` nodes on load/save.
 
 ### Fixed
 
@@ -25,7 +30,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Suites persist and reload `collectionVersions` pins, so collection-version drift detection works and pins survive a save.
 - External → inline script switches now work for path-like refs (`setup.js`, `scripts/setup.js`); an explicit inline node is never auto-externalized.
-- Request-node `preRequestScript` mutations are applied to the resolved request before it is sent.
 - `run-summary.md` finds suite definitions stored under a suite folder, and stale cleanup only deletes a `suite.json` whose `id` matches the suite being saved.
 - External refs are normalized consistently in materialization and execution (`./` stripped, `.`/`..` segments dropped).
 

@@ -17,6 +17,7 @@ import {
   NestDiscoveryProvider,
   SpringDiscoveryProvider,
   buildDescription,
+  buildStatusAssertionScript,
   discoverWorkflows,
   applyRegenerated,
   computeProjectFreshness,
@@ -169,6 +170,7 @@ export const discoveryHandlers: McpToolHandler[] = [
           query: query as KeyValueEntry[],
           params,
           body,
+          scripts: { postResponse: buildStatusAssertionScript(ep, assertBodySchema) },
           description: buildDescription(ep),
         };
         const req = await services.collection.createRequest(opts) as CollectionRequestItem;
@@ -198,7 +200,7 @@ export const discoveryHandlers: McpToolHandler[] = [
         suite: suite.id,
         name: suite.name,
         collection: col.name,
-        endpointCount: suite.nodes.length,
+        endpointCount: derived.length,
         dryRun,
         aiGenerated: suite.ai_generated,
         derived,

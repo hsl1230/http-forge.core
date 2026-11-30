@@ -45,10 +45,6 @@ export interface SuiteFlowNodeBase {
 export interface SuiteRequestNode extends SuiteFlowNodeBase {
     type: 'request';
     request: SuiteRequest;
-    /** Inline pre-request script executed before the request is sent. */
-    preRequestScript?: string[];
-    /** Inline post-response script executed after the request completes. */
-    postResponseScript?: string[];
 }
 
 export interface SuiteBlockNode extends SuiteFlowNodeBase {
