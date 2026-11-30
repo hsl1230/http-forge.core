@@ -622,6 +622,11 @@ export class SuiteExecutor {
         totalFailed++;
       }
 
+      const isSkipped = result.response?.statusText === 'Skipped';
+      if (isSkipped) {
+        totalSkipped++;
+      }
+
       const completedCount = totalPassed + totalFailed;
       observer?.onRequestResult?.({
         result,
@@ -639,7 +644,7 @@ export class SuiteExecutor {
         total: estimatedTotalRequests,
         passed: totalPassed,
         failed: totalFailed,
-        skipped: 0
+        skipped: totalSkipped
       });
 
       if (include.includes('perRequest')) {
@@ -1020,6 +1025,7 @@ export class SuiteExecutor {
     const failedResults: object[] = [];
     let totalPassed = 0;
     let totalFailed = 0;
+    let totalSkipped = 0;
     // Set so duplicate names across iterations are counted only once
     const noAssertionNames = new Set<string>();
 
@@ -1118,7 +1124,7 @@ export class SuiteExecutor {
           total: totalPassed + totalFailed,
           passed: totalPassed,
           failed: totalFailed,
-          skipped: 0,
+          skipped: totalSkipped,
           allPassed: totalFailed === 0,
           ...(durationStats ? { durationMs: durationStats } : {})
         },

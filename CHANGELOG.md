@@ -5,6 +5,26 @@ All notable changes to @http-forge/core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.1.2 - 2026-11-30
+
+### Added
+- Legacy suite node scripts (`preRequestScript`/`postResponseScript`) are migrated to adjacent `script` nodes on load/save, preserving condition gating.
+- `SuiteExecutor` observer now tracks skipped requests and reports actual executed counts in progress/finish events.
+
+### Changed
+- `runSuite` resolves suite requests through `TestSuiteStore`, so folder-based suites execute embedded request copies and request-level scripts.
+- Generated discovery, architect, and QA suites write status assertions to the request's own post-response script.
+- Workflow discovery emits producer request → capture `script` node → gate.
+- AGENTS template is v9 and documents the single request-level script layer.
+
+### Removed
+- `SuiteRequestNode.preRequestScript` / `postResponseScript` (migrated on load/save).
+
+### Fixed
+- `pm.setNextRequest(name)` / `pm.setNextRequest(null)` are honored across blocks, branches, and loops; unresolved targets stop the run.
+- Suite runs finalize with `aborted` or `error` status and still notify the observer.
+- Final run progress reconciles to the actually executed request count instead of the pre-run estimate.
+
 ## 1.1.1 - 2026-11-28
 
 ### Added
