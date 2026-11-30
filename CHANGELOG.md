@@ -7,7 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## 1.1.1 - 2026-11-28
 
+### Added
+
+- `SuiteExecutor` is exported with a run observer (`ISuiteRunObserver`: start, per-request result, progress, finish), injected abort signal, cookie jar, data rows, console-output callback, and loop-iteration guard.
+- `ISuiteRequestResolver` lets hosts resolve embedded suite requests (customized request copies, scripts, and auth chains) instead of only the live collection.
+- `pm.iterationData` is available in suite flow conditions and standalone script nodes.
+
+### Changed
+
+- `runSuite` resolves suite requests through `TestSuiteStore`, so folder-based suites execute their embedded request copies and request-level scripts.
+- Data-driven runs require `concurrency: 1` and merge each data row into local variables for that iteration.
+
 ### Fixed
+
+- `pm.setNextRequest(name)` and `pm.setNextRequest(null)` are honored in suites that contain blocks, branches, or loops; unresolved targets stop the run with a warning.
+- Suite runs finalize with `aborted` or `error` status (and still notify the observer) instead of always reporting `completed`.
 
 - Suites persist and reload `collectionVersions` pins, so collection-version drift detection works and pins survive a save.
 - External → inline script switches now work for path-like refs (`setup.js`, `scripts/setup.js`); an explicit inline node is never auto-externalized.

@@ -24,6 +24,7 @@ import { JUnitReportGenerator } from '../infrastructure/test-suite/junit-report-
 import { ResultStorageService } from '../infrastructure/test-suite/result-storage-service';
 import type { Collection } from '../types/collection';
 import type { TestSuite } from '../infrastructure/test-suite/interfaces';
+import { TestSuiteStore } from '../infrastructure/test-suite/test-suite-store';
 import type { ExecutionResult } from '../types/types';
 import {
   findRequestInCollection,
@@ -435,7 +436,13 @@ export async function runSuites(options: RunSuitesOptions): Promise<unknown> {
         include: options.include,
         reporters: options.reporters,
         concurrency: options.concurrency,
-        variables: options.variables
+        variables: options.variables,
+        abortSignal: options.abortSignal,
+        cookieJar: options.cookieJar,
+        dataRows: options.dataRows,
+        onConsoleOutput: options.onConsoleOutput,
+        observer: options.observer,
+        maxNodeLoopIterations: options.maxNodeLoopIterations
     }, 'suite');
   } catch (err) {
     throw err;
@@ -468,7 +475,14 @@ export async function runSuite(options: RunSuiteOptions): Promise<unknown> {
     // legacy flat format (`<suites>/[folder/]<id>.suite.json`).
     const suiteDir = resolveSuiteDirectory(suitesDir, suite);
 
-    return new SuiteExecutor(container, suiteDir).execute(suite, {
+    // Resolve suite requests through the store so folder-based suites execute
+    // their embedded request copies (and request-level scripts) instead of the
+    // live collection version.
+    const suiteStore = new TestSuiteStore(container.collection);
+    suiteStore.setSuite(suite);
+    suiteStore.setSuiteDir(suiteDir);
+
+    return new SuiteExecutor(container, suiteDir, suiteStore).execute(suite, {
       environment: options.environment,
       iterations: options.iterations,
       stopOnError: options.stopOnError,
@@ -477,7 +491,13 @@ export async function runSuite(options: RunSuiteOptions): Promise<unknown> {
       include: options.include,
       reporters: options.reporters,
       concurrency: options.concurrency,
-      variables: options.variables
+      variables: options.variables,
+      abortSignal: options.abortSignal,
+      cookieJar: options.cookieJar,
+      dataRows: options.dataRows,
+      onConsoleOutput: options.onConsoleOutput,
+      observer: options.observer,
+      maxNodeLoopIterations: options.maxNodeLoopIterations
     }, 'suite');
   } catch (err) {
     throw err;

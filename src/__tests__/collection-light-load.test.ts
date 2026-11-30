@@ -199,6 +199,48 @@ describe('collection light loading', () => {
         expect(entry?.request.body?.content).toContain('widget');
     });
 
+    it('suite request resolution prefers the embedded request copy and its scripts', async () => {
+        const ws = mkTemp('suite-embedded-');
+        const config = new ConfigService(ws);
+        const collectionsDir = config.getCollectionsPath();
+        fs.mkdirSync(collectionsDir, { recursive: true });
+        const { collectionId } = await seedCollectionsDir(collectionsDir);
+
+        const suiteDir = path.join(config.getSuitesPath(), 'suite-embedded');
+        const slug = 'custom-request';
+        fs.mkdirSync(path.join(suiteDir, slug, 'scripts'), { recursive: true });
+        fs.writeFileSync(
+            path.join(suiteDir, slug, 'request.json'),
+            JSON.stringify({
+                id: 'req-1',
+                name: 'Customized order',
+                method: 'POST',
+                url: 'https://embedded.example.com/orders',
+            })
+        );
+        fs.writeFileSync(
+            path.join(suiteDir, slug, 'scripts', 'post-response.js'),
+            'pm.test("embedded script ran", () => {});'
+        );
+
+        const collectionService = new CollectionService(config);
+        const suiteStore = new TestSuiteStore(collectionService);
+        suiteStore.setSuiteDir(suiteDir);
+
+        const entry = suiteStore.resolveRequestEntry({
+            slug,
+            collectionId,
+            collectionName: 'Shop',
+            requestId: 'req-1',
+            name: 'Create order',
+            method: 'POST',
+            folderPath: ''
+        });
+
+        expect(entry?.request.url).toBe('https://embedded.example.com/orders');
+        expect(entry?.request.scripts?.postResponse).toContain('embedded script ran');
+    });
+
     it('getResolvedRequests returns display metadata without hydrating light items', async () => {
         const ws = mkTemp('light-suite-display-');
         const config = new ConfigService(ws);

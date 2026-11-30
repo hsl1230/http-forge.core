@@ -64,7 +64,10 @@ const external = [
 // Raised to 802 KB (2026-11) for suite correctness fixes: collection version pin
 // persistence, folder-suite markdown lookup, request-node pre-script application,
 // and external-content ref normalization/sanitization (~1 KB minified).
-const SIZE_BUDGET_BYTES = 802 * 1024;
+// Raised to 805 KB (2026-11) for the core suite engine unification: run
+// observer/progress events, abort/cookie/data-row ports, request resolver for
+// embedded suite requests, and pm.setNextRequest flow control (~2.5 KB minified).
+const SIZE_BUDGET_BYTES = 805 * 1024;
 
 async function build() {
   const commonConfig = {

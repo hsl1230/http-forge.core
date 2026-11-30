@@ -10,14 +10,17 @@
 import type { ServiceContainer } from '../di/service-container';
 import { InMemoryCookieJar } from '../infrastructure/cookie/in-memory-cookie-jar';
 import { CollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor';
-import type { PreRequestScriptContext, ResponseContext } from '../infrastructure/script/interfaces';
+import type { ConsoleOutputCallback } from '../infrastructure/execution/collection-request-executor-interfaces';
+import type { ICookieJar, PreRequestScriptContext, ResponseContext } from '../infrastructure/script/interfaces';
+import type { SuiteRequest } from '../infrastructure/test-suite/interfaces';
 import { redactHeaders } from '../infrastructure/security/sensitive-data-redactor';
 import { JUnitReportGenerator } from '../infrastructure/test-suite/junit-report-generator';
 import { ResultStorageService } from '../infrastructure/test-suite/result-storage-service';
-import type { ExecutionRequest, ExecutionResult, RequestAuth } from '../types/types';
+import type { CollectionRequest, ExecutionRequest, ExecutionResult, RequestAuth, RequestScripts } from '../types/types';
 import { evaluateExpression } from '../utils/expression-evaluator';
 import { deserializeTypedRecord, deserializeTypedValue, serializeTypedValue } from '../utils/typed-value';
 import { findRequestInCollection } from './collection-traversal';
+import type { ISuiteRunObserver, SuiteRunDurationStats } from './suite-run-observer';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -41,13 +44,29 @@ type FlowState = {
   pendingRequestOverrides?: any;
 };
 
-type FlatRequestRef = {
-  collectionId: string;
-  requestId: string;
-  name: string;
-  folderPath?: string;
-  enabled?: boolean;
+type NodeExecutionOutcome = {
+  /** `undefined` = continue, `null` = stop the run, string = pm.setNextRequest target. */
+  jumpTo?: string | null;
 };
+
+/** A suite request resolved through a host-provided store (embedded copy, scripts, auth chains). */
+export interface ResolvedSuiteRequest {
+  request: CollectionRequest;
+  collectionScripts?: RequestScripts;
+  collectionAuth?: RequestAuth;
+  folderScriptsChain: RequestScripts[];
+  folderAuthChain: RequestAuth[];
+  resolvedFolderPath?: string;
+  resolvedCollectionName?: string;
+}
+
+/**
+ * Host port used to resolve a suite request reference. VS Code passes its
+ * `TestSuiteStore`; core callers can omit it to use collection lookup.
+ */
+export interface ISuiteRequestResolver {
+  resolveRequestEntry(suiteRequest: SuiteRequest): ResolvedSuiteRequest | undefined;
+}
 
 /**
  * Apply a script's `modifiedRequest` snapshot onto the request that is about to
@@ -85,6 +104,7 @@ export class SuiteExecutor {
   constructor(
     private readonly container: ServiceContainer,
     private readonly suiteDir?: string,
+    private readonly requestResolver?: ISuiteRequestResolver,
   ) {}
 
   async execute(
@@ -94,6 +114,7 @@ export class SuiteExecutor {
   ): Promise<unknown> {
     const container = this.container;
     const suiteDir = this.suiteDir;
+    const requestResolver = this.requestResolver;
     const env = (args.environment as string | undefined) ?? container.environmentConfig.getSelectedEnvironment();
     const iterations: number = (args.iterations as number | undefined) ?? suite.config?.iterations ?? 1;
     const stopOnError: boolean = (args.stopOnError as boolean | undefined) ?? suite.config?.stopOnError ?? false;
@@ -106,8 +127,16 @@ export class SuiteExecutor {
     const variables = toStringRecord(args.variables as Record<string, unknown> | undefined);
     const enforceMaxRequests = shouldEnforceMaxRequests();
     const generateReports = shouldGenerateReports(include, reporters);
+    const observer = args.observer as ISuiteRunObserver | undefined;
+    const abortSignal = args.abortSignal as AbortSignal | undefined;
+    const onConsoleOutput = args.onConsoleOutput as ConsoleOutputCallback | undefined;
+    const dataRows = (Array.isArray(args.dataRows) ? args.dataRows : []) as Record<string, unknown>[];
 
     const maxNodeLoopIterations = Math.max(1, Math.min(10_000, Number(args.maxNodeLoopIterations ?? 100)));
+
+    if (dataRows.length > 0 && concurrency > 1) {
+      throw new Error('Data-driven suite runs require concurrency 1');
+    }
 
     // Collection-version drift check: warn if any referenced collection's
     // current version differs from the version pinned in the suite.
@@ -142,6 +171,12 @@ export class SuiteExecutor {
     const flowState: FlowState = {
       vars: { ...variables }
     };
+
+    // Raw data-file row per iteration (Postman-compatible `pm.iterationData`).
+    const iterationRows = new Map<number, Record<string, unknown>>();
+
+    // Progress denominator; assigned once the root graph is known.
+    let estimatedTotalRequests = 0;
 
     function normalizeScript(script: unknown): string | undefined {
       if (typeof script === 'string') {
@@ -261,7 +296,12 @@ export class SuiteExecutor {
       const pmApi = {
         variables: variablesApi,
         environment: environmentApi,
-        globals: globalsApi
+        globals: globalsApi,
+        iterationData: {
+          get: (key: string) => iterationRows.get(iter)?.[key],
+          has: (key: string) => Object.prototype.hasOwnProperty.call(iterationRows.get(iter) ?? {}, key),
+          toObject: () => ({ ...(iterationRows.get(iter) ?? {}) })
+        }
       };
 
       return {
@@ -316,7 +356,7 @@ export class SuiteExecutor {
       iter: number,
       phase: 'pre' | 'post',
       options?: { request?: ExecutionRequest; response?: ResponseContext }
-    ): Promise<{ modifiedRequest?: any }> {
+    ): Promise<{ modifiedRequest?: any; nextRequest?: string | null }> {
       const sourceCode = normalizeScript(script);
       if (!sourceCode || !sourceCode.trim()) {
         return { modifiedRequest: undefined };
@@ -338,6 +378,7 @@ export class SuiteExecutor {
         variables: toStringRecord(flowState.vars as Record<string, unknown>),
         environmentVariables: resolvedEnv?.variables || {},
         globals: { ...initialGlobals },
+        iterationData: { ...(iterationRows.get(iter) ?? {}) },
         environmentName: env,
         info: {
           eventName: phase === 'post' ? 'test' : 'prerequest',
@@ -376,7 +417,7 @@ export class SuiteExecutor {
             // Replace the flow snapshot so unset/clear operations do not leave stale keys.
             flowState.vars = { ...scriptVariables };
           }
-          return { modifiedRequest: undefined };
+          return { modifiedRequest: undefined, nextRequest: postResult.nextRequest };
         } else {
           const preResult = await session.executePreRequest([{ code: sourceCode, filename: 'pre-request.js' }]);
           if (!preResult.success) {
@@ -387,7 +428,7 @@ export class SuiteExecutor {
             // Replace the flow snapshot so unset/clear operations do not leave stale keys.
             flowState.vars = { ...scriptVariables };
           }
-          return { modifiedRequest: preResult.modifiedRequest };
+          return { modifiedRequest: preResult.modifiedRequest, nextRequest: preResult.nextRequest };
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -398,7 +439,7 @@ export class SuiteExecutor {
       return { modifiedRequest: undefined };
     }
 
-    function toFlatRequestRef(node: any): FlatRequestRef | undefined {
+    function toFlatRequestRef(node: any): SuiteRequest | undefined {
       const request = node?.type === 'request' && node?.request ? node.request : node;
       if (!request || typeof request !== 'object') {
         return undefined;
@@ -409,12 +450,23 @@ export class SuiteExecutor {
       }
 
       return {
+        slug: request.slug,
         collectionId: request.collectionId,
+        collectionName: request.collectionName ?? '',
         requestId: request.requestId,
         name: request.name,
-        folderPath: request.folderPath,
-        enabled: request.enabled
+        method: request.method ?? 'GET',
+        folderPath: request.folderPath ?? '',
+        enabled: request.enabled,
       };
+    }
+
+    /** Name matched by `pm.setNextRequest`. Mirrors the flat-suite first-match rule. */
+    function requestNodeName(node: any): string | undefined {
+      if (!node || typeof node !== 'object' || node.type !== 'request') {
+        return undefined;
+      }
+      return node.request?.name || node.name;
     }
 
     function isRequestNode(node: any): boolean {
@@ -441,38 +493,66 @@ export class SuiteExecutor {
 
     async function executeRequestRef(
       iter: number,
-      req: FlatRequestRef,
+      req: SuiteRequest,
       blockLabel?: string,
       node?: any,
       preScripts?: unknown[]
-    ): Promise<void> {
+    ): Promise<string | null | undefined> {
       if (abortCtrl.signal.aborted) {
-        return;
+        return undefined;
       }
 
       if (req.enabled === false) {
-        return;
+        return undefined;
       }
 
       if (filter && !filter.some(f => req.name.toLowerCase().includes(f.toLowerCase()))) {
-        return;
+        return undefined;
       }
 
-      const collection = container.collection.getCollection(req.collectionId);
-      if (!collection) {
-        return;
+      let request: CollectionRequest;
+      let collectionScripts: RequestScripts | undefined;
+      let folderScriptsChain: RequestScripts[] = [];
+      let collectionAuth: RequestAuth | undefined;
+      let folderAuthChain: RequestAuth[] = [];
+      let collectionName: string;
+      let folderPath: string;
+
+      if (requestResolver) {
+        const resolved = requestResolver.resolveRequestEntry(req);
+        if (!resolved) {
+          return undefined;
+        }
+        request = resolved.request;
+        collectionScripts = resolved.collectionScripts;
+        folderScriptsChain = resolved.folderScriptsChain ?? [];
+        collectionAuth = resolved.collectionAuth;
+        folderAuthChain = resolved.folderAuthChain ?? [];
+        collectionName = resolved.resolvedCollectionName ?? req.collectionName ?? '';
+        folderPath = resolved.resolvedFolderPath ?? req.folderPath ?? '';
+      } else {
+        const collection = container.collection.getCollection(req.collectionId);
+        if (!collection) {
+          return undefined;
+        }
+
+        const found = findRequestInCollection(collection, req.requestId);
+        if (!found) {
+          return undefined;
+        }
+
+        // The loaded collection may be light (metadata only): hydrate heavy
+        // fields (body/scripts) before executing. findRequest enriches on demand.
+        request = container.collection.findRequest(collection.id, req.requestId) ?? found.request;
+        collectionScripts = collection.scripts;
+        folderScriptsChain = found.folderScriptsChain;
+        collectionAuth = collection.auth;
+        folderAuthChain = found.folderAuthChain;
+        collectionName = collection.name;
+        folderPath = req.folderPath ?? '';
       }
 
-      const found = findRequestInCollection(collection, req.requestId);
-      if (!found) {
-        return;
-      }
-
-      // The loaded collection may be light (metadata only): hydrate heavy
-      // fields (body/scripts) before executing. findRequest enriches on demand.
-      const request = container.collection.findRequest(collection.id, req.requestId) ?? found.request;
-
-      const effectiveAuth = resolveInheritedAuth(request.auth, found.folderAuthChain, collection.auth);
+      const effectiveAuth = resolveInheritedAuth(request.auth, folderAuthChain, collectionAuth);
 
       const executor = new CollectionRequestExecutor(
         container.httpRequest,
@@ -481,16 +561,17 @@ export class SuiteExecutor {
         container.requestPreparer,
         env,
         cookieJar,
-        collection.scripts,
-        found.folderScriptsChain,
-        undefined,
-        collection.name,
-        collection.auth,
+        collectionScripts,
+        folderScriptsChain,
+        onConsoleOutput,
+        collectionName,
+        collectionAuth,
         iter,
         iterations,
         container.webSocketClient,
         container.socketIoClient
       );
+      executor.setIterationData({ ...(iterationRows.get(iter) ?? {}) });
 
       const execReq = applyOverrides(toExecutionRequest({ ...request, auth: effectiveAuth }), {
         headers: args.headers,
@@ -508,6 +589,8 @@ export class SuiteExecutor {
         flowState.pendingRequestOverrides = undefined;
       }
 
+      let nextRequest: string | null | undefined;
+
       // Run this request node's own pre-request scripts against the resolved
       // request so their `modifiedRequest` mutations take effect before sending.
       if (preScripts && preScripts.length > 0) {
@@ -515,10 +598,17 @@ export class SuiteExecutor {
         if (preResult?.modifiedRequest) {
           applyRequestOverrides(execReq, preResult.modifiedRequest);
         }
+        if (preResult?.nextRequest !== undefined) {
+          nextRequest = preResult.nextRequest;
+        }
       }
 
       const result: ExecutionResult = await executor.execute(execReq, toStringRecord(flowState.vars), abortCtrl.signal);
       flowState.lastResult = result;
+
+      if (result.nextRequest !== undefined) {
+        nextRequest = result.nextRequest;
+      }
 
       if (result.modifiedVariables && typeof result.modifiedVariables === 'object') {
         // `modifiedVariables` is a full local snapshot from the script session.
@@ -527,18 +617,18 @@ export class SuiteExecutor {
       }
 
       const grouping = resolveResultGrouping({
-        collectionName: collection.name,
-        folderPath: req.folderPath ?? '',
+        collectionName,
+        folderPath,
         blockLabel
       });
 
-      result.folderPath = req.folderPath ?? '';
-      result.collectionName = collection.name;
+      result.folderPath = folderPath;
+      result.collectionName = collectionName;
       result.groupPath = grouping.groupPath;
       result.groupType = grouping.groupType;
       result.requestId = req.requestId;
       result.name = req.name;
-      await resultStorage.saveResult(iter, result);
+      const summary = await resultStorage.saveResult(iter, result);
 
       if (!(result.assertions?.length)) {
         noAssertionNames.add(req.name);
@@ -549,6 +639,26 @@ export class SuiteExecutor {
       } else {
         totalFailed++;
       }
+
+      const completedCount = totalPassed + totalFailed;
+      observer?.onRequestResult?.({
+        result,
+        summary,
+        iteration: iter,
+        completedCount,
+        totalRequests: estimatedTotalRequests,
+        collectionId: req.collectionId,
+        collectionName,
+        groupPath: grouping.groupPath,
+        groupType: grouping.groupType
+      });
+      observer?.onProgress?.({
+        current: completedCount,
+        total: estimatedTotalRequests,
+        passed: totalPassed,
+        failed: totalFailed,
+        skipped: 0
+      });
 
       if (include.includes('perRequest')) {
         perRequestResults.push({
@@ -596,28 +706,43 @@ export class SuiteExecutor {
       if (delayMs > 0 && !abortCtrl.signal.aborted) {
         await new Promise(r => setTimeout(r, delayMs));
       }
+
+      return nextRequest;
     }
 
-    async function executeNodes(iter: number, nodes: any[], blockLabel?: string): Promise<void> {
-      for (const node of nodes) {
+    async function executeNodes(iter: number, nodes: any[], blockLabel?: string): Promise<NodeExecutionOutcome> {
+      for (let index = 0; index < nodes.length; index++) {
         if (abortCtrl.signal.aborted) {
           break;
         }
-        await executeNode(iter, node, blockLabel);
+        const outcome = await executeNode(iter, nodes[index], blockLabel);
+        if (outcome.jumpTo !== undefined) {
+          if (outcome.jumpTo === null) {
+            return { jumpTo: null };
+          }
+          // First-match within this sibling list, including backwards
+          // (pm.setNextRequest semantics from the previous flat runner).
+          const targetIndex = nodes.findIndex((candidate) => requestNodeName(candidate) === outcome.jumpTo);
+          if (targetIndex === -1) {
+            return { jumpTo: outcome.jumpTo };
+          }
+          index = targetIndex - 1;
+        }
       }
+      return {};
     }
 
-    async function executeNode(iter: number, node: any, blockLabel?: string): Promise<void> {
+    async function executeNode(iter: number, node: any, blockLabel?: string): Promise<NodeExecutionOutcome> {
       if (!node || typeof node !== 'object') {
-        return;
+        return {};
       }
 
       if (node.enabled === false) {
-        return;
+        return {};
       }
 
       if (!evaluateNodeCondition(node.condition, node, iter)) {
-        return;
+        return {};
       }
 
       if (isRequestNode(node)) {
@@ -625,18 +750,21 @@ export class SuiteExecutor {
         // Request-node pre-request scripts run inside executeRequestRef so they
         // see the resolved request and their mutations are applied before send.
         const preScripts = Array.isArray(node?.preRequestScript) ? node.preRequestScript : (typeof node?.preRequestScript === 'string' ? [node.preRequestScript] : []);
-        if (req) {
-          await executeRequestRef(iter, req, blockLabel, node, preScripts);
-        }
+        let jumpTo = req
+          ? await executeRequestRef(iter, req, blockLabel, node, preScripts)
+          : undefined;
         // Run suite-level post-response script override (if any) after the request.
         const postScripts = Array.isArray(node?.postResponseScript) ? node.postResponseScript : (typeof node?.postResponseScript === 'string' ? [node.postResponseScript] : []);
         if (postScripts.length > 0 && flowState.lastResult) {
-          await runNodeScript(postScripts, node, iter, 'post', {
+          const post = await runNodeScript(postScripts, node, iter, 'post', {
             response: toResponseContext(flowState.lastResult),
             request: flowState.lastResult.executedRequest as any,
           });
+          if (post.nextRequest !== undefined) {
+            jumpTo = post.nextRequest;
+          }
         }
-        return;
+        return { jumpTo };
       }
 
       const type = typeof node.type === 'string' ? node.type.toLowerCase() : '';
@@ -664,8 +792,7 @@ export class SuiteExecutor {
           }
         }
         const nextBlockLabel = typeof node.name === 'string' ? node.name.trim() : '';
-        await executeNodes(iter, blockNodes, nextBlockLabel || blockLabel);
-        return;
+        return executeNodes(iter, blockNodes, nextBlockLabel || blockLabel);
       }
 
       if (type === 'script') {
@@ -678,27 +805,24 @@ export class SuiteExecutor {
         if (phase === 'pre' && result?.modifiedRequest) {
           flowState.pendingRequestOverrides = result.modifiedRequest;
         }
-        return;
+        return { jumpTo: result.nextRequest };
       }
 
       if (type === 'if') {
         const ifExpr = typeof node.if === 'string' ? node.if : node.condition;
         if (evaluateNodeCondition(ifExpr, node, iter)) {
-          await executeNodes(iter, thenNodes, blockLabel);
-          return;
+          return executeNodes(iter, thenNodes, blockLabel);
         }
 
         if (Array.isArray(node.elseif)) {
           for (const branch of node.elseif) {
             if (evaluateNodeCondition(branch?.condition, branch, iter)) {
-              await executeNodes(iter, resolveChildren(branch, ['then', 'nodes', 'body']), blockLabel);
-              return;
+              return executeNodes(iter, resolveChildren(branch, ['then', 'nodes', 'body']), blockLabel);
             }
           }
         }
 
-        await executeNodes(iter, resolveChildren(node, ['else', 'elseNodes']), blockLabel);
-        return;
+        return executeNodes(iter, resolveChildren(node, ['else', 'elseNodes']), blockLabel);
       }
 
       if (type === 'switch') {
@@ -710,14 +834,12 @@ export class SuiteExecutor {
               ? caseNode.equals === switchValue
               : evaluateNodeCondition(caseNode?.condition, caseNode, iter);
             if (caseMatches) {
-              await executeNodes(iter, resolveChildren(caseNode, ['then', 'nodes', 'body']), blockLabel);
-              return;
+              return executeNodes(iter, resolveChildren(caseNode, ['then', 'nodes', 'body']), blockLabel);
             }
           }
         }
 
-        await executeNodes(iter, resolveChildren(node, ['default', 'defaultNodes']), blockLabel);
-        return;
+        return executeNodes(iter, resolveChildren(node, ['default', 'defaultNodes']), blockLabel);
       }
 
       if (type === 'while') {
@@ -729,12 +851,15 @@ export class SuiteExecutor {
           if (count > maxIterations) {
             throw new Error(`Suite while loop exceeded maxIterations (${maxIterations}) on node "${safeNodeName(node)}"`);
           }
-          await executeNodes(iter, thenNodes, blockLabel);
+          const outcome = await executeNodes(iter, thenNodes, blockLabel);
+          if (outcome.jumpTo !== undefined) {
+            return outcome;
+          }
           if (abortCtrl.signal.aborted) {
             break;
           }
         }
-        return;
+        return {};
       }
 
       if (type === 'for') {
@@ -759,7 +884,10 @@ export class SuiteExecutor {
             throw new Error(`Suite for loop exceeded maxIterations (${maxIterations}) on node "${safeNodeName(node)}"`);
           }
 
-          await executeNodes(iter, thenNodes, blockLabel);
+          const outcome = await executeNodes(iter, thenNodes, blockLabel);
+          if (outcome.jumpTo !== undefined) {
+            return outcome;
+          }
           if (abortCtrl.signal.aborted) {
             break;
           }
@@ -768,13 +896,14 @@ export class SuiteExecutor {
             await runNodeScript(updateScript, node, iter, 'post');
           }
         }
-        return;
+        return {};
       }
 
       // Unknown node type with nested children: execute as a generic block.
       if (thenNodes.length > 0) {
-        await executeNodes(iter, thenNodes, blockLabel);
+        return executeNodes(iter, thenNodes, blockLabel);
       }
+      return {};
     }
 
     function countEligibleRequests(nodes: any[]): number {
@@ -825,6 +954,63 @@ export class SuiteExecutor {
       return count;
     }
 
+    /**
+     * Estimate the enabled request count for progress reporting. Branch nodes
+     * contribute their largest branch; loops contribute `maxIterations` passes.
+     * This is only a denominator — the actual executed count is reported by
+     * `onRequestResult`.
+     */
+    function estimateEnabledRequestNodes(nodes: any[]): number {
+      let count = 0;
+      for (const node of nodes || []) {
+        if (!node || typeof node !== 'object' || node.enabled === false) {
+          continue;
+        }
+        if (isRequestNode(node)) {
+          count += 1;
+          continue;
+        }
+
+        const type = typeof node.type === 'string' ? node.type.toLowerCase() : '';
+        if (type === 'if') {
+          const branchCounts: number[] = [estimateEnabledRequestNodes(resolveChildren(node, ['then', 'nodes', 'body']))];
+          if (Array.isArray(node.elseif)) {
+            for (const branch of node.elseif) {
+              branchCounts.push(estimateEnabledRequestNodes(resolveChildren(branch, ['then', 'nodes', 'body'])));
+            }
+          }
+          branchCounts.push(estimateEnabledRequestNodes(resolveChildren(node, ['else', 'elseNodes'])));
+          count += Math.max(...branchCounts, 0);
+          continue;
+        }
+
+        if (type === 'switch') {
+          const branchCounts: number[] = [];
+          if (Array.isArray(node.cases)) {
+            for (const caseNode of node.cases) {
+              branchCounts.push(estimateEnabledRequestNodes(resolveChildren(caseNode, ['then', 'nodes', 'body'])));
+            }
+          }
+          branchCounts.push(estimateEnabledRequestNodes(resolveChildren(node, ['default', 'defaultNodes'])));
+          count += Math.max(...branchCounts, 0);
+          continue;
+        }
+
+        if (type === 'while' || type === 'for') {
+          const perLoop = estimateEnabledRequestNodes(resolveChildren(node, ['then', 'nodes', 'body']));
+          const configured = Number(node.maxIterations);
+          const loopIterations = Number.isFinite(configured) && configured > 0
+            ? Math.max(1, Math.min(10_000, Math.floor(configured)))
+            : 1;
+          count += perLoop * loopIterations;
+          continue;
+        }
+
+        count += estimateEnabledRequestNodes(resolveChildren(node, ['then', 'nodes', 'body']));
+      }
+      return count;
+    }
+
     const rootNodes: any[] = Array.isArray(suite.nodes)
       ? suite.nodes
       : Array.isArray(suite.requests)
@@ -869,8 +1055,28 @@ export class SuiteExecutor {
     // Set so duplicate names across iterations are counted only once
     const noAssertionNames = new Set<string>();
 
+    estimatedTotalRequests = estimateEnabledRequestNodes(rootNodes) * iterations;
+
     const abortCtrl = new AbortController();
-    const cookieJar = new InMemoryCookieJar();
+    const externalAbort = abortSignal;
+    const onExternalAbort = () => abortCtrl.abort();
+    if (externalAbort) {
+      if (externalAbort.aborted) {
+        abortCtrl.abort();
+      } else {
+        externalAbort.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+    const cookieJar = (args.cookieJar as ICookieJar | undefined) ?? new InMemoryCookieJar();
+
+    observer?.onRunStart?.({
+      runId,
+      suiteId: suite.id,
+      suiteName: suite.name,
+      environment: env,
+      totalRequests: estimatedTotalRequests,
+      iterations
+    });
 
     /**
      * Run one full iteration of the suite sequentially.
@@ -879,9 +1085,35 @@ export class SuiteExecutor {
      * preserved. Concurrency means N independent VUs running in parallel, NOT
      * requests within a single flow running in parallel.
      */
-    async function runIteration(iter: number): Promise<void> {
-      await executeNodes(iter, rootNodes);
+    async function runIteration(iter: number): Promise<NodeExecutionOutcome> {
+      const row = dataRows.length > 0
+        ? dataRows[(iter - 1) % dataRows.length]
+        : {};
+      iterationRows.set(iter, { ...row });
+      if (Object.keys(row).length > 0) {
+        flowState.vars = { ...flowState.vars, ...row };
+      }
+      return executeNodes(iter, rootNodes);
     }
+
+    const toDurationStats = (): SuiteRunDurationStats | null => {
+      const stats = resultStorage.getCurrentStats()?.stats;
+      if (!stats) {
+        return null;
+      }
+      return {
+        min: stats.minDuration,
+        max: stats.maxDuration,
+        avg: stats.avgDuration,
+        p50: stats.p50 ?? null,
+        p95: stats.p95 ?? null,
+        p99: stats.p99 ?? null,
+      };
+    };
+
+    let status: 'completed' | 'aborted' | 'error' = 'completed';
+    let runError: string | undefined;
+    let reportPath: string | null = null;
 
     try {
       // Run iterations in concurrent batches of size `concurrency`.
@@ -892,13 +1124,40 @@ export class SuiteExecutor {
         if (abortCtrl.signal.aborted) break;
         const batchEnd = Math.min(batchStart + concurrency - 1, iterations);
         const batch = Array.from({ length: batchEnd - batchStart + 1 }, (_, i) => batchStart + i);
-        await Promise.all(batch.map(runIteration));
+        const outcomes = await Promise.all(batch.map(runIteration));
+        const jumped = outcomes.find(outcome => outcome.jumpTo !== undefined);
+        if (jumped) {
+          if (typeof jumped.jumpTo === 'string') {
+            observer?.onLog?.('warn', `pm.setNextRequest target "${jumped.jumpTo}" was not found; stopping run`);
+          }
+          break;
+        }
       }
+      status = abortCtrl.signal.aborted ? 'aborted' : 'completed';
+    } catch (err) {
+      status = 'error';
+      runError = err instanceof Error ? err.message : String(err);
+      throw err;
     } finally {
-      // run finalization below
+      externalAbort?.removeEventListener('abort', onExternalAbort);
+      reportPath = await resultStorage.finalizeRun(status, generateReports);
+      const durationStats = toDurationStats();
+      observer?.onRunFinish?.({
+        runId,
+        suiteId: suite.id,
+        status,
+        summary: {
+          total: totalPassed + totalFailed,
+          passed: totalPassed,
+          failed: totalFailed,
+          skipped: 0,
+          allPassed: totalFailed === 0,
+          ...(durationStats ? { durationMs: durationStats } : {})
+        },
+        reportPath,
+        ...(runError ? { error: runError } : {})
+      });
     }
-
-    const reportPath = await resultStorage.finalizeRun('completed', generateReports);
 
     let junitPath: string | null = null;
     if (wantJUnit) {
@@ -912,18 +1171,7 @@ export class SuiteExecutor {
     const summaryKey = source === 'collection' ? 'collection' : 'suite';
 
     // Compute latency percentiles from all stored results
-    const currentStats = resultStorage.getCurrentStats();
-    const stats = currentStats?.stats;
-    const durationMs = stats
-      ? {
-          min: stats.minDuration,
-          max: stats.maxDuration,
-          avg: stats.avgDuration,
-          p50: stats.p50 ?? null,
-          p95: stats.p95 ?? null,
-          p99: stats.p99 ?? null,
-        }
-      : null;
+    const durationMs = toDurationStats();
 
     const out: Record<string, unknown> = {
       [summaryKey]: suite.name,
