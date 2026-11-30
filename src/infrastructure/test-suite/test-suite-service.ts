@@ -13,6 +13,7 @@ import {
 } from '../../types/collection';
 import { generateId } from '../../utils/helpers';
 import { IConfigService } from '../config';
+import { persistExternalContent } from './external-content';
 import {
     DEFAULT_SUITE_CONFIG,
     ITestSuiteService,
@@ -77,9 +78,16 @@ export class TestSuiteService implements ITestSuiteService {
     private setupFileWatcher(): void {
         try {
             this.fileWatcher = fs.watch(this.suitesDir, { recursive: true }, (_eventType, filename) => {
-                // Only react to *.suite.json files
-                if (filename && !filename.endsWith('.suite.json')) {
-                    return;
+                // React to suite definitions (new `suite.json` / legacy `*.suite.json`)
+                // and external asset files (`scripts/*.js`, `blocks/*.block.json`).
+                if (filename) {
+                    const relative = String(filename);
+                    const base = path.basename(relative);
+                    const isSuiteFile = base === 'suite.json' || base.endsWith('.suite.json');
+                    const isExternalAsset = /(^|[\\/])(scripts|blocks)[\\/]/.test(relative);
+                    if (!isSuiteFile && !isExternalAsset) {
+                        return;
+                    }
                 }
 
                 // Debounce: coalesce multiple events within 200 ms
@@ -133,9 +141,58 @@ export class TestSuiteService implements ITestSuiteService {
             for (const entry of entries) {
                 const fullPath = path.join(dir, entry.name);
                 if (entry.isDirectory()) {
-                    // Recurse into subdirectories
-                    const subPath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
-                    loadFromDir(fullPath, subPath);
+                    // Check if directory contains a suite.json (new format)
+                    const suiteJsonPath = path.join(fullPath, 'suite.json');
+                    if (fs.existsSync(suiteJsonPath)) {
+                        // Load as suite — don't treat as folder
+                        try {
+                            const content = fs.readFileSync(suiteJsonPath, 'utf-8');
+                            const raw = JSON.parse(content) as LegacySuiteFileData;
+                            // Process same as .suite.json
+                            const nodes = Array.isArray(raw.nodes) && raw.nodes.length > 0
+                                ? raw.nodes
+                                : (Array.isArray(raw.requests) ? raw.requests : []).map((req: SuiteRequest): SuiteRequestNode => ({
+                                    type: 'request',
+                                    name: req.description || req.name,
+                                    request: req,
+                                    enabled: req.enabled !== false
+                                }));
+                            const suite: TestSuite = {
+                                id: raw.id,
+                                name: raw.name,
+                                description: raw.description,
+                                scripts: raw.scripts || {},
+                                nodes: nodes,
+                                config: (() => {
+                                    const rawConfig = raw.config ?? {};
+                                    const normalized: SuiteConfig = { ...DEFAULT_SUITE_CONFIG, ...rawConfig };
+                                    normalized.loadPersistedEnvironmentValues = normalized.loadPersistedEnvironmentValues ?? normalized.readFromSharedSession ?? false;
+                                    normalized.usePersistentCookieJar = normalized.usePersistentCookieJar ?? normalized.writeToSharedSession ?? false;
+                                    normalized.readFromSharedSession = normalized.loadPersistedEnvironmentValues;
+                                    normalized.writeToSharedSession = normalized.usePersistentCookieJar;
+                                    return normalized;
+                                })(),
+                                isTemporary: raw.isTemporary,
+                                ai_generated: raw.ai_generated === true,
+                                derived_from: Array.isArray(raw.derived_from) ? raw.derived_from as string[] : undefined,
+                                collectionVersions: raw.collectionVersions && typeof raw.collectionVersions === 'object'
+                                    ? raw.collectionVersions as Record<string, string>
+                                    : undefined,
+                                createdAt: raw.createdAt ?? Date.now(),
+                                updatedAt: raw.updatedAt ?? Date.now(),
+                                folderPath: relativePath || undefined,
+                            };
+                            if (suite.id && suite.name) {
+                                this.suites.set(suite.id, suite);
+                            }
+                        } catch (error) {
+                            console.error(`[TestSuiteService] Failed to load ${suiteJsonPath}:`, error);
+                        }
+                    } else {
+                        // Recurse into subdirectories (folder)
+                        const subPath = relativePath ? `${relativePath}/${entry.name}` : entry.name;
+                        loadFromDir(fullPath, subPath);
+                    }
                 } else if (entry.isFile() && entry.name.endsWith('.suite.json')) {
                     try {
                         const content = fs.readFileSync(fullPath, 'utf-8');
@@ -154,7 +211,9 @@ export class TestSuiteService implements ITestSuiteService {
                             id: raw.id,
                             name: raw.name,
                             description: raw.description,
-                            scripts: raw.scripts,
+                            scripts: raw.scripts || {},
+                            // External blocks/scripts stay as metadata only. Their content is
+                            // loaded on demand (tree expand / edit / execution).
                             nodes,
                             config: (() => {
                                 const rawConfig = raw.config ?? {};
@@ -174,6 +233,9 @@ export class TestSuiteService implements ITestSuiteService {
                             isTemporary: raw.isTemporary,
                             ai_generated: raw.ai_generated === true,
                             derived_from: Array.isArray(raw.derived_from) ? raw.derived_from as string[] : undefined,
+                            collectionVersions: raw.collectionVersions && typeof raw.collectionVersions === 'object'
+                                ? raw.collectionVersions as Record<string, string>
+                                : undefined,
                             createdAt: raw.createdAt ?? Date.now(),
                             updatedAt: raw.updatedAt ?? Date.now(),
                             folderPath: relativePath || undefined,
@@ -293,14 +355,46 @@ export class TestSuiteService implements ITestSuiteService {
         }
 
         const filename = `${suite.id}.suite.json`;
-        const filePath = path.join(this.suitesDir, filename);
-        const suiteDirPath = path.join(this.suitesDir, suite.id);
+        // Find the file in the directory tree (may be in a subfolder)
+        let filePath = path.join(this.suitesDir, filename);
+        const findFile = (dir: string): string | null => {
+            if (!fs.existsSync(dir)) return null;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    // Check for suite.json in this directory
+                    const suiteJsonPath = path.join(full, 'suite.json');
+                    if (fs.existsSync(suiteJsonPath)) {
+                        // Verify it's the right suite
+                        try {
+                            const raw = JSON.parse(fs.readFileSync(suiteJsonPath, 'utf-8'));
+                            if (raw.id === suite.id) return suiteJsonPath;
+                        } catch { /* ignore */ }
+                    }
+                    const found = findFile(full);
+                    if (found) return found;
+                } else if (entry.name === filename || entry.name === `${suite.id}.suite.json`) {
+                    return full;
+                }
+            }
+            return null;
+        };
+        const found = findFile(this.suitesDir);
+        if (found) filePath = found;
+
+        // For the new format the file lives in the suite directory. For legacy flat
+        // files only the suite's own `<id>/` directory belongs to it — never the
+        // suites root.
+        const isFlatFile = path.basename(filePath) !== 'suite.json';
+        const suiteDirPath = isFlatFile
+            ? path.join(path.dirname(filePath), suite.id)
+            : path.dirname(filePath);
 
         try {
             if (fs.existsSync(filePath)) {
                 fs.unlinkSync(filePath);
             }
-            if (fs.existsSync(suiteDirPath)) {
+            if (suiteDirPath !== this.suitesDir && fs.existsSync(suiteDirPath)) {
                 fs.rmSync(suiteDirPath, { recursive: true, force: true });
             }
             this.suites.delete(id);
@@ -614,8 +708,12 @@ export class TestSuiteService implements ITestSuiteService {
     private async saveSuiteToDisk(suite: TestSuite): Promise<void> {
         this.ensureSuitesDir();
 
-        const filename = `${suite.id}.suite.json`;
-        const filePath = path.join(this.suitesDir, filename);
+        const folderPath = (suite.folderPath || '').replace(/^\/+|\/+$/g, '');
+        const targetDir = folderPath ? path.join(this.suitesDir, ...folderPath.split('/')) : this.suitesDir;
+        // New format: save as suite.json in a directory named after the suite
+        const suiteDir = path.join(targetDir, suite.id);
+        fs.mkdirSync(suiteDir, { recursive: true });
+        const filePath = path.join(suiteDir, 'suite.json');
         const tempPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
 
         const normalizedSuite = {
@@ -629,12 +727,206 @@ export class TestSuiteService implements ITestSuiteService {
             isTemporary: suite.isTemporary,
             ai_generated: suite.ai_generated,
             derived_from: suite.derived_from,
+            collectionVersions: suite.collectionVersions,
             createdAt: suite.createdAt ?? Date.now(),
             updatedAt: suite.updatedAt ?? Date.now()
         };
 
+        // Move external script/block content out of the JSON and into files
+        // beside the suite, or move it back inline when switched.
+        persistExternalContent(suite.nodes, suiteDir, suite.scripts);
+
         const content = JSON.stringify(normalizedSuite, null, 2);
         fs.writeFileSync(tempPath, content, 'utf-8');
         fs.renameSync(tempPath, filePath);
+
+        // Remove old flat .suite.json file if it exists (migration to new format)
+        const oldFlatPath = path.join(targetDir, `${suite.id}.suite.json`);
+        if (fs.existsSync(oldFlatPath)) {
+            fs.unlinkSync(oldFlatPath);
+        }
+
+        // Remove stale copies of *this* suite left behind when it moved between folders.
+        // Never touch other suites' files. Do not remove the parent directory even if
+        // empty — empty folders should persist for manual management.
+        const walkAndClean = (dir: string) => {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    if (entry.name === suite.id) {
+                        const staleSuiteJson = path.join(full, 'suite.json');
+                        const staleFlat = path.join(full, `${suite.id}.suite.json`);
+                        // Only delete a same-named directory's suite.json when it
+                        // really is this suite; a hand-created folder can share the name.
+                        if (staleSuiteJson !== filePath && fs.existsSync(staleSuiteJson)) {
+                            try {
+                                const raw = JSON.parse(fs.readFileSync(staleSuiteJson, 'utf-8'));
+                                if (raw?.id === suite.id) fs.unlinkSync(staleSuiteJson);
+                            } catch {
+                                // Unreadable — leave it for the user.
+                            }
+                        }
+                        if (staleFlat !== filePath && fs.existsSync(staleFlat)) {
+                            fs.unlinkSync(staleFlat);
+                        }
+                    }
+                    walkAndClean(full);
+                } else if (entry.name === `${suite.id}.suite.json` && full !== filePath) {
+                    fs.unlinkSync(full);
+                }
+            }
+        };
+        walkAndClean(this.suitesDir);
+    }
+
+    /**
+     * Persist an external block file, moving any external scripts/nested blocks
+     * inside it to their sibling files first. Used when a block is edited in its
+     * own panel (the block file is the unit of save).
+     */
+    public saveBlockFile(
+        blockPath: string,
+        suiteDir: string,
+        block: { id: string; name: string; nodes?: any[] },
+        scripts?: Record<string, unknown>
+    ): void {
+        const nodes = Array.isArray(block.nodes) ? block.nodes : [];
+        persistExternalContent(nodes, suiteDir, scripts);
+        fs.mkdirSync(path.dirname(blockPath), { recursive: true });
+        fs.writeFileSync(blockPath, JSON.stringify({
+            id: block.id,
+            name: block.name,
+            nodes,
+        }, null, 2), 'utf-8');
+    }
+
+    public async getAllSuiteIds(): Promise<string[]> {
+        return Array.from(this.suites.values())
+            .filter(s => !s.isTemporary)
+            .map(s => s.id);
+    }
+
+    public async getSuiteIdsInFolder(folderPath: string): Promise<string[]> {
+        const prefix = folderPath ? `${folderPath}/` : '';
+        return Array.from(this.suites.values())
+            .filter(s => !s.isTemporary && (s.folderPath === folderPath || (s.folderPath || '').startsWith(prefix)))
+            .map(s => s.id);
+    }
+
+    public async getSuitesInFolder(folderPath: string): Promise<TestSuite[]> {
+        const prefix = folderPath ? `${folderPath}/` : '';
+        return Array.from(this.suites.values())
+            .filter(s => !s.isTemporary && (s.folderPath === folderPath || (s.folderPath || '').startsWith(prefix)));
+    }
+
+    /**
+     * Get all folder paths on disk (including empty folders).
+     */
+    public getAllFolders(): string[] {
+        const folders: string[] = [];
+        const walk = (dir: string, relative: string) => {
+            if (!fs.existsSync(dir)) return;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                if (entry.isDirectory()) {
+                    // Skip directories that contain a suite.json (they're suites, not folders)
+                    if (fs.existsSync(path.join(dir, entry.name, 'suite.json'))) {
+                        continue;
+                    }
+                    const rel = relative ? `${relative}/${entry.name}` : entry.name;
+                    folders.push(rel);
+                    walk(path.join(dir, entry.name), rel);
+                }
+            }
+        };
+        walk(this.suitesDir, '');
+        return folders;
+    }
+
+    /**
+     * Create a new folder for test suites.
+     */
+    public async createFolder(folderPath: string): Promise<void> {
+        const target = path.join(this.suitesDir, ...folderPath.split('/'));
+        fs.mkdirSync(target, { recursive: true });
+    }
+
+    /**
+     * Rename a folder and update all suites within it.
+     */
+    public async renameFolder(oldPath: string, newPath: string): Promise<void> {
+        const oldDir = path.join(this.suitesDir, ...oldPath.split('/'));
+        const newDir = path.join(this.suitesDir, ...newPath.split('/'));
+        if (!fs.existsSync(oldDir)) throw new Error(`Folder not found: ${oldPath}`);
+        fs.mkdirSync(path.dirname(newDir), { recursive: true });
+        fs.renameSync(oldDir, newDir);
+
+        const prefix = `${oldPath}/`;
+        for (const suite of this.suites.values()) {
+            if (suite.folderPath === oldPath) {
+                suite.folderPath = newPath;
+                await this.saveSuiteToDisk(suite);
+                this.suites.set(suite.id, suite);
+            } else if (suite.folderPath?.startsWith(prefix)) {
+                suite.folderPath = newPath + suite.folderPath.slice(oldPath.length);
+                await this.saveSuiteToDisk(suite);
+                this.suites.set(suite.id, suite);
+            }
+        }
+    }
+
+    /**
+     * Move a folder (and all its contents) to a new location.
+     */
+    public async moveFolder(oldPath: string, newPath: string): Promise<void> {
+        const oldDir = path.join(this.suitesDir, ...oldPath.split('/'));
+        const newDir = path.join(this.suitesDir, ...newPath.split('/'));
+        if (!fs.existsSync(oldDir)) throw new Error(`Folder not found: ${oldPath}`);
+        if (fs.existsSync(newDir)) throw new Error(`Target already exists: ${newPath}`);
+        fs.mkdirSync(path.dirname(newDir), { recursive: true });
+        fs.renameSync(oldDir, newDir);
+
+        // Update all suites whose folderPath starts with oldPath
+        const prefix = `${oldPath}/`;
+        for (const suite of this.suites.values()) {
+            if (suite.folderPath === oldPath) {
+                suite.folderPath = newPath;
+                await this.saveSuiteToDisk(suite);
+                this.suites.set(suite.id, suite);
+            } else if (suite.folderPath?.startsWith(prefix)) {
+                suite.folderPath = newPath + suite.folderPath.slice(oldPath.length);
+                await this.saveSuiteToDisk(suite);
+                this.suites.set(suite.id, suite);
+            }
+        }
+    }
+
+    /**
+     * Delete a folder. If deleteSuites is true, deletes all suites in it.
+     * Otherwise, moves suites to the parent folder.
+     */
+    public async deleteFolder(folderPath: string, deleteSuites: boolean = false): Promise<void> {
+        const dir = path.join(this.suitesDir, ...folderPath.split('/'));
+        if (!fs.existsSync(dir)) throw new Error(`Folder not found: ${folderPath}`);
+
+        const prefix = `${folderPath}/`;
+        const affected = Array.from(this.suites.values()).filter(s =>
+            s.folderPath === folderPath || (s.folderPath || '').startsWith(prefix)
+        );
+
+        if (deleteSuites) {
+            for (const suite of affected) {
+                await this.deleteSuite(suite.id);
+            }
+        } else {
+            const parentPath = folderPath.split('/').slice(0, -1).join('/') || undefined;
+            for (const suite of affected) {
+                suite.folderPath = parentPath;
+                await this.saveSuiteToDisk(suite);
+                this.suites.set(suite.id, suite);
+            }
+        }
+
+        fs.rmSync(dir, { recursive: true, force: true });
     }
 }

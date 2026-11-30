@@ -59,7 +59,12 @@ const external = [
 // minified; ws itself remains external and is imported lazily).
 // +2 KB for automatic .http-forge workspace template files
 // +2 KB for script variable-scope snapshots (collection/local writes surfaced to preview + hover)
-const SIZE_BUDGET_BYTES = 790 * 1024;
+// +1 KB for execution-time external script/block materialization in multi-suite runs
+// (keeps suite loading lazy while still resolving per-suite files for composite runs).
+// Raised to 802 KB (2026-11) for suite correctness fixes: collection version pin
+// persistence, folder-suite markdown lookup, request-node pre-script application,
+// and external-content ref normalization/sanitization (~1 KB minified).
+const SIZE_BUDGET_BYTES = 802 * 1024;
 
 async function build() {
   const commonConfig = {
@@ -101,8 +106,19 @@ async function build() {
     const templateDest = path.join(__dirname, 'dist', 'templates');
     if (fs.existsSync(templateSrc)) {
       fs.mkdirSync(templateDest, { recursive: true });
-      for (const entry of fs.readdirSync(templateSrc)) {
-        fs.copyFileSync(path.join(templateSrc, entry), path.join(templateDest, entry));
+      // Copy top-level template files
+      for (const entry of fs.readdirSync(templateSrc, { withFileTypes: true })) {
+        if (entry.isFile()) {
+          fs.copyFileSync(path.join(templateSrc, entry.name), path.join(templateDest, entry.name));
+        } else if (entry.isDirectory()) {
+          // Copy subdirectories (e.g., skills/)
+          const srcSub = path.join(templateSrc, entry.name);
+          const destSub = path.join(templateDest, entry.name);
+          fs.mkdirSync(destSub, { recursive: true });
+          for (const sub of fs.readdirSync(srcSub)) {
+            fs.copyFileSync(path.join(srcSub, sub), path.join(destSub, sub));
+          }
+        }
       }
     }
 

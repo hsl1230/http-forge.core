@@ -18,6 +18,8 @@ import type { ExecutionRequest, ExecutionResult, RequestAuth } from '../types/ty
 import { evaluateExpression } from '../utils/expression-evaluator';
 import { deserializeTypedRecord, deserializeTypedValue, serializeTypedValue } from '../utils/typed-value';
 import { findRequestInCollection } from './collection-traversal';
+import * as fs from 'fs';
+import * as path from 'path';
 import {
   applyOverrides,
   getDirectMaxRequestsLimit,
@@ -36,6 +38,7 @@ import { resolveResultGrouping } from './result-grouping';
 type FlowState = {
   vars: Record<string, unknown>;
   lastResult?: ExecutionResult;
+  pendingRequestOverrides?: any;
 };
 
 type FlatRequestRef = {
@@ -47,13 +50,42 @@ type FlatRequestRef = {
 };
 
 /**
+ * Apply a script's `modifiedRequest` snapshot onto the request that is about to
+ * be sent. Shared by standalone pre-script nodes and request-node pre-scripts.
+ */
+function applyRequestOverrides(target: any, o: any): void {
+  if (!o || typeof o !== 'object') {
+    return;
+  }
+  if (o.url) target.url = o.url;
+  if (o.method) target.method = o.method;
+  if (o.headers && typeof o.headers === 'object') {
+    target.headers = { ...(target.headers ?? {}), ...o.headers };
+  }
+  if (o.body !== undefined) {
+    target.body = o.body === null
+      ? target.body
+      : (typeof o.body === 'string' ? { type: 'raw', format: 'json', content: o.body } : o.body);
+  }
+  if (o.query && typeof o.query === 'object') {
+    target.query = { ...(target.query ?? {}), ...o.query };
+  }
+  if (o.params && typeof o.params === 'object') {
+    target.params = { ...(target.params ?? {}), ...o.params };
+  }
+}
+
+/**
  * Executes a suite node graph against a resolved service container.
  *
  * The whole flow engine lives here so the public entry points in
  * `direct-execution.ts` stay thin. One instance is scoped to one run.
  */
 export class SuiteExecutor {
-  constructor(private readonly container: ServiceContainer) {}
+  constructor(
+    private readonly container: ServiceContainer,
+    private readonly suiteDir?: string,
+  ) {}
 
   async execute(
     suite: any,
@@ -61,6 +93,7 @@ export class SuiteExecutor {
     source: 'suite' | 'collection'
   ): Promise<unknown> {
     const container = this.container;
+    const suiteDir = this.suiteDir;
     const env = (args.environment as string | undefined) ?? container.environmentConfig.getSelectedEnvironment();
     const iterations: number = (args.iterations as number | undefined) ?? suite.config?.iterations ?? 1;
     const stopOnError: boolean = (args.stopOnError as boolean | undefined) ?? suite.config?.stopOnError ?? false;
@@ -75,6 +108,36 @@ export class SuiteExecutor {
     const generateReports = shouldGenerateReports(include, reporters);
 
     const maxNodeLoopIterations = Math.max(1, Math.min(10_000, Number(args.maxNodeLoopIterations ?? 100)));
+
+    // Collection-version drift check: warn if any referenced collection's
+    // current version differs from the version pinned in the suite.
+    try {
+      const collectIds = new Set<string>();
+      const walk = (nodes: any[]) => {
+        for (const n of nodes || []) {
+          if (n && typeof n === 'object') {
+            if (n.type === 'request' && n.request?.collectionId) collectIds.add(String(n.request.collectionId));
+            if (Array.isArray(n.nodes)) walk(n.nodes);
+            if (Array.isArray(n.then)) walk(n.then);
+            if (Array.isArray(n.else)) walk(n.else);
+            if (Array.isArray(n.elseif)) n.elseif.forEach((b: any) => Array.isArray(b?.nodes) && walk(b.nodes));
+            if (Array.isArray(n.cases)) n.cases.forEach((c: any) => Array.isArray(c?.nodes) && walk(c.nodes));
+            if (Array.isArray(n.default) && typeof n.default !== 'string') walk(n.default);
+            if (Array.isArray(n.defaultNodes)) walk(n.defaultNodes);
+          }
+        }
+      };
+      walk(Array.isArray(suite.nodes) ? suite.nodes : []);
+      const pinned = (suite.collectionVersions && typeof suite.collectionVersions === 'object') ? suite.collectionVersions : {};
+      for (const cid of collectIds) {
+        const col = (container.collection as any)?.getCollection?.(cid) ?? (container.collection as any)?.getCollectionById?.(cid);
+        if (col && pinned[cid] && col.version && String(col.version) !== String(pinned[cid])) {
+          console.warn(`[http-forge] Suite "${suite.name}" pinned collection "${cid}" v${pinned[cid]} but current is v${col.version} — suite may be stale.`);
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
 
     const flowState: FlowState = {
       vars: { ...variables }
@@ -98,14 +161,39 @@ export class SuiteExecutor {
         return undefined;
       }
 
+      const ref = typeof node.scriptRef === 'string' ? node.scriptRef.trim() : '';
+      const explicitExternal = node.storage === 'external';
+
+      // Inline content takes precedence only in inline mode.
+      if (!explicitExternal && node.script !== undefined) {
+        return node.script;
+      }
+
+      // External script file: relative to scripts/ directory. Accepts
+      // "setup", "setup.js", "scripts/setup.js" — all resolve to scripts/setup.js.
+      if (ref && !ref.includes('{{') && suiteDir) {
+        const scriptName = ref.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^scripts\//, '').replace(/\.js$/, '') + '.js';
+        try {
+          const scriptPath = path.join(suiteDir, 'scripts', scriptName);
+          if (fs.existsSync(scriptPath)) {
+            return fs.readFileSync(scriptPath, 'utf-8');
+          }
+        } catch {
+          // Fall through to inline lookup
+        }
+      }
+
       if (node.script !== undefined) {
         return node.script;
       }
 
-      if (typeof node.scriptRef === 'string' && node.scriptRef.trim()) {
+      // Inline library lookup (legacy scriptRef keys).
+      if (ref) {
         const library = suite?.scripts;
         if (library && typeof library === 'object') {
-          return (library as Record<string, unknown>)[node.scriptRef];
+          const lib = library as Record<string, unknown>;
+          const canonical = ref.replace(/\\/g, '/').replace(/^\.\//, '');
+          return lib[ref] ?? lib[canonical] ?? lib[canonical.replace(/^scripts\//, '').replace(/\.js$/, '')];
         }
       }
 
@@ -228,10 +316,10 @@ export class SuiteExecutor {
       iter: number,
       phase: 'pre' | 'post',
       options?: { request?: ExecutionRequest; response?: ResponseContext }
-    ): Promise<void> {
+    ): Promise<{ modifiedRequest?: any }> {
       const sourceCode = normalizeScript(script);
       if (!sourceCode || !sourceCode.trim()) {
-        return;
+        return { modifiedRequest: undefined };
       }
 
       const resolvedEnv = container.environmentConfig.getResolvedEnvironment(env);
@@ -288,6 +376,7 @@ export class SuiteExecutor {
             // Replace the flow snapshot so unset/clear operations do not leave stale keys.
             flowState.vars = { ...scriptVariables };
           }
+          return { modifiedRequest: undefined };
         } else {
           const preResult = await session.executePreRequest([{ code: sourceCode, filename: 'pre-request.js' }]);
           if (!preResult.success) {
@@ -298,6 +387,7 @@ export class SuiteExecutor {
             // Replace the flow snapshot so unset/clear operations do not leave stale keys.
             flowState.vars = { ...scriptVariables };
           }
+          return { modifiedRequest: preResult.modifiedRequest };
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -305,6 +395,7 @@ export class SuiteExecutor {
       } finally {
         session.dispose?.();
       }
+      return { modifiedRequest: undefined };
     }
 
     function toFlatRequestRef(node: any): FlatRequestRef | undefined {
@@ -348,7 +439,13 @@ export class SuiteExecutor {
       return [];
     }
 
-    async function executeRequestRef(iter: number, req: FlatRequestRef, blockLabel?: string): Promise<void> {
+    async function executeRequestRef(
+      iter: number,
+      req: FlatRequestRef,
+      blockLabel?: string,
+      node?: any,
+      preScripts?: unknown[]
+    ): Promise<void> {
       if (abortCtrl.signal.aborted) {
         return;
       }
@@ -405,6 +502,21 @@ export class SuiteExecutor {
         }
       });
 
+      // Apply any request mutations captured from a preceding suite pre-script node.
+      if (flowState.pendingRequestOverrides) {
+        applyRequestOverrides(execReq, flowState.pendingRequestOverrides);
+        flowState.pendingRequestOverrides = undefined;
+      }
+
+      // Run this request node's own pre-request scripts against the resolved
+      // request so their `modifiedRequest` mutations take effect before sending.
+      if (preScripts && preScripts.length > 0) {
+        const preResult = await runNodeScript(preScripts, node, iter, 'pre', { request: execReq as any });
+        if (preResult?.modifiedRequest) {
+          applyRequestOverrides(execReq, preResult.modifiedRequest);
+        }
+      }
+
       const result: ExecutionResult = await executor.execute(execReq, toStringRecord(flowState.vars), abortCtrl.signal);
       flowState.lastResult = result;
 
@@ -424,6 +536,8 @@ export class SuiteExecutor {
       result.collectionName = collection.name;
       result.groupPath = grouping.groupPath;
       result.groupType = grouping.groupType;
+      result.requestId = req.requestId;
+      result.name = req.name;
       await resultStorage.saveResult(iter, result);
 
       if (!(result.assertions?.length)) {
@@ -439,6 +553,7 @@ export class SuiteExecutor {
       if (include.includes('perRequest')) {
         perRequestResults.push({
           name: req.name,
+          requestId: req.requestId,
           iteration: iter,
           status: result.response?.status,
           ok: isSuccessfulExecutionStatus(result.response?.status, execReq.requestType),
@@ -453,6 +568,7 @@ export class SuiteExecutor {
       if (!result.passed) {
         failedResults.push({
           name: req.name,
+          requestId: req.requestId,
           iteration: iter,
           method: result.executedRequest?.method,
           url: result.executedRequest?.url,
@@ -506,8 +622,19 @@ export class SuiteExecutor {
 
       if (isRequestNode(node)) {
         const req = toFlatRequestRef(node);
+        // Request-node pre-request scripts run inside executeRequestRef so they
+        // see the resolved request and their mutations are applied before send.
+        const preScripts = Array.isArray(node?.preRequestScript) ? node.preRequestScript : (typeof node?.preRequestScript === 'string' ? [node.preRequestScript] : []);
         if (req) {
-          await executeRequestRef(iter, req, blockLabel);
+          await executeRequestRef(iter, req, blockLabel, node, preScripts);
+        }
+        // Run suite-level post-response script override (if any) after the request.
+        const postScripts = Array.isArray(node?.postResponseScript) ? node.postResponseScript : (typeof node?.postResponseScript === 'string' ? [node.postResponseScript] : []);
+        if (postScripts.length > 0 && flowState.lastResult) {
+          await runNodeScript(postScripts, node, iter, 'post', {
+            response: toResponseContext(flowState.lastResult),
+            request: flowState.lastResult.executedRequest as any,
+          });
         }
         return;
       }
@@ -516,15 +643,41 @@ export class SuiteExecutor {
       const thenNodes = resolveChildren(node, ['then', 'nodes', 'body']);
 
       if (type === 'block') {
+        // Resolve external block: read the file at execution time so external
+        // edits are reflected (no persistent content cache).
+        let blockNodes = thenNodes;
+        // `blockRef` only exists for external blocks; a missing `storage` is a
+        // legacy external block, only an explicit `inline` keeps nodes in JSON.
+        if (node.storage !== 'inline' && node.blockRef && suiteDir) {
+          try {
+            const ref = String(node.blockRef).replace(/\\/g, '/').replace(/^\.\//, '');
+            const blockRef = ref.startsWith('blocks/')
+              ? (ref.endsWith('.block.json') ? ref : `${ref}.block.json`)
+              : `blocks/${ref.replace(/\.block\.json$/, '')}.block.json`;
+            const blockPath = path.join(suiteDir, blockRef);
+            if (fs.existsSync(blockPath)) {
+              const blockData = JSON.parse(fs.readFileSync(blockPath, 'utf-8'));
+              blockNodes = blockData.nodes || [];
+            }
+          } catch {
+            // Fall through — execute with in-memory nodes
+          }
+        }
         const nextBlockLabel = typeof node.name === 'string' ? node.name.trim() : '';
-        await executeNodes(iter, thenNodes, nextBlockLabel || blockLabel);
+        await executeNodes(iter, blockNodes, nextBlockLabel || blockLabel);
         return;
       }
 
       if (type === 'script') {
         const source = resolveNodeScriptSource(node);
         const phase = node.phase === 'post' ? 'post' : 'pre';
-        await runNodeScript(source, node, iter, phase);
+        const options = phase === 'post' && flowState.lastResult
+          ? { response: toResponseContext(flowState.lastResult), request: flowState.lastResult.executedRequest as any }
+          : undefined;
+        const result = await runNodeScript(source, node, iter, phase, options);
+        if (phase === 'pre' && result?.modifiedRequest) {
+          flowState.pendingRequestOverrides = result.modifiedRequest;
+        }
         return;
       }
 

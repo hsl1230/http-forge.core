@@ -68,9 +68,9 @@ export {
 export type { GenericToolName } from './runtime/mcp-tool-schemas';
 export { resolveResultGrouping } from './runtime/result-grouping';
 export {
-    createMcpRuntime, runCollection, runFolder, runRequest, runSuite
+    createMcpRuntime, runCollection, runFolder, runRequest, runSuite, runSuites
 } from './runtime/runtime-contracts';
-export type { McpRuntimeHandle, McpRuntimeOptions, RunCollectionOptions, RunRequestOptions, RunSuiteOptions } from './runtime/runtime-contracts';
+export type { McpRuntimeHandle, McpRuntimeOptions, RunCollectionOptions, RunRequestOptions, RunSuiteOptions, RunSuitesOptions } from './runtime/runtime-contracts';
 
 // ============================================================
 // Runtime - Node.js Bootstrap and Adapters
@@ -180,6 +180,7 @@ export {
     collectionKnowledgeSource,
     createDefaultKnowledgeSources,
     gatherWorkspaceKnowledge,
+    gatherWorkspaceSkills,
     getRegisteredKnowledgeSources,
     registerKnowledgeSource,
     requestKnowledgeSource,
@@ -196,7 +197,7 @@ export type { IAiProvider } from './infrastructure/ai/ai-provider';
 export { extractJsonFromLlm, withAiRetry } from './infrastructure/ai/ai-utils';
 export type { AiRetryOptions } from './infrastructure/ai/ai-utils';
 export { AnthropicProvider, createEnvAiProvider, OpenAiProvider } from './infrastructure/ai/http-providers';
-export { enhanceCollection } from './infrastructure/analysis/collection-enhancer';
+export { enhanceCollection, suggestStructuralImprovements, applyStructuralSuggestions } from './infrastructure/analysis/collection-enhancer';
 export type { EnhanceProgressCallback } from './infrastructure/analysis/collection-enhancer';
 
 // ============================================================
@@ -398,6 +399,7 @@ export type {
 // ============================================================
 // Test Suite - Test suite management
 // ============================================================
+export { materializeExternalContent, persistExternalContent, resolveSuiteDirectory } from './infrastructure/test-suite/external-content';
 export { HtmlReportGenerator } from './infrastructure/test-suite/html-report-generator';
 export type {
     ErrorSummary, IStatisticsService, ITestSuiteService,

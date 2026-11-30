@@ -5,13 +5,74 @@ All notable changes to @http-forge/core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 1.0.8 - 2026-11-23
+## 1.1.1 - 2026-11-28
 
 ### Fixed
+
+- Suites persist and reload `collectionVersions` pins, so collection-version drift detection works and pins survive a save.
+- External → inline script switches now work for path-like refs (`setup.js`, `scripts/setup.js`); an explicit inline node is never auto-externalized.
+- Request-node `preRequestScript` mutations are applied to the resolved request before it is sent.
+- `run-summary.md` finds suite definitions stored under a suite folder, and stale cleanup only deletes a `suite.json` whose `id` matches the suite being saved.
+- External refs are normalized consistently in materialization and execution (`./` stripped, `.`/`..` segments dropped).
+
+## 1.1.0 - 2026-11-27
+
+### Added
+
+- **AI Features (Phase 1-4)**: BYOK (Bring Your Own Key) for AI providers, `--agent` CLI output mode, `http-forge init` scaffolding, Agent Skills directory + MCP tools + CLI commands.
+- **Inline autocomplete**: Monaco editor AI completion in Request Tester webview (Ctrl+Shift+Space) and VS Code InlineCompletionItemProvider for script files.
+- **AI debugging with diagnosis**: `request-diagnostics.ts` — env vars, auth headers, Content-Type, status, assertions, response time, empty body checks. Integrated into `explain_failure` MCP tool.
+- **AI test generation from response (inline)**: wired `aiSuggestAssertions` to Request Tester UI.
+- **AI collection enhancement (structural)**: `suggestStructuralImprovements()` + `applyStructuralSuggestions()` + `apply_structural_improvements` MCP tool.
+- **Browser → API test gen**: `generate-from-har` CLI command parses HAR files into collections.
+- **AI mock server**: `mock` CLI command with `--ai` flag for AI-generated responses.
+- **AI test coverage report**: Webview panel with heatmap + per-endpoint status table.
+- **Default skills**: 5 default AI skills (generate-tests, create-collection, diagnose-failure, ci-setup, create-test-suite) with format/data structure references.
+- **Test suite folder management**: create, rename, delete, move folders; drag-and-drop; multi-select run; composite suites; empty folder persistence.
+- `gatherWorkspaceSkills()` for loading `.http-forge/skills/` into AI prompts.
+- `AGENTS_MD_VERSION` bumped to 8 (template now documents `{suite-id}/suite.json`, lazy external scripts/blocks, and legacy flat migration).
+- **Test Suite storage modes**: suites persist as `{suite-id}/suite.json` (legacy flat `*.suite.json` auto-converts on save) with external `scripts/*.js` and `blocks/*.block.json` content. `materializeExternalContent()` / `resolveSuiteDirectory()` resolve external content at execution time, and `TestSuiteService.saveBlockFile()` / `persistExternalContent()` persist block edits and nested external scripts in place.
+- `TestSuite.suiteDirOverride` / `externalBlockPath` for editing an external block in a dedicated panel while resolving sibling scripts/blocks from the parent suite directory.
+
+### Changed
+
+- `saveSuiteToDisk` now supports subfolder paths.
+- `loadSuites()` loads suite metadata only; external block/script content is read on demand (expand/edit/execution), so large suites load faster.
+- Multi-suite runs materialize each suite's external scripts/blocks relative to that suite's directory before building the composite graph.
+- `explain_failure` MCP tool includes `diagnostics` in response.
+- `list_suites` MCP tool includes `folderPath`.
+
+### Fixed
+
+- Saving one suite no longer deletes other suites' `suite.json` files, and deleting a legacy flat suite no longer removes the whole suites directory.
+- Saving a suite whose external block was never expanded preserves the existing block file instead of truncating it.
+- Inline ↔ external script and block switches now move content in both directions and remove the external file.
+- Saving a suite or an external block persists external scripts nested inside external blocks and clears their inline content.
+- Existing external script files are treated as the source of truth and are never overwritten by a stale inline library copy.
+- Multi-suite runs resolve each suite's external `scripts/` and `blocks/` content at execution time.
+- The suite watcher now reacts to `suite.json`, legacy `*.suite.json`, and `scripts/`/`blocks/` changes.
+
+## 1.0.9 - 2026-11-25
+
+### Added
 
 - Added `folderPath` to `TestSuite` interface for hierarchical folder organization.
 - `loadSuites()` now scans subdirectories recursively for `.suite.json` files.
 - File watcher now uses `{ recursive: true }` to detect changes in nested folders.
+- **Test Suite folder management**: `createFolder`, `renameFolder`, `deleteFolder`, and `moveFolder` methods on `TestSuiteService` for hierarchical test suite organization.
+- `getAllSuiteIds`, `getSuiteIdsInFolder`, `getSuitesInFolder` methods for folder-scoped suite queries.
+- `saveSuiteToDisk` now supports subfolder paths — creates directories recursively and cleans up stale copies when suites move between folders.
+
+### Changed
+
+- `TestSuite.folderPath` is now persisted via directory structure (derived on load from file location).
+- Drag-and-drop support for moving suites and folders between hierarchy levels.
+
+
+## 1.0.8 - 2026-11-23
+
+### Fixed
+
 - Script refresh: `findRequest` now always re-reads scripts from disk so externally edited `pre-request.js`/`post-response.js` are picked up.
 - `isExpression()` no longer evaluates `secret:` references as JavaScript expressions (prevented 5s script timeout).
 - Secret resolution errors now logged to HTTP Forge output channel with full token name.

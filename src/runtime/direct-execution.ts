@@ -17,11 +17,13 @@
  */
 
 import type { ServiceContainer } from '../di/service-container';
+import { materializeExternalContent, resolveSuiteDirectory } from '../infrastructure/test-suite/external-content';
 import { InMemoryCookieJar } from '../infrastructure/cookie/in-memory-cookie-jar';
 import { CollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor';
 import { JUnitReportGenerator } from '../infrastructure/test-suite/junit-report-generator';
 import { ResultStorageService } from '../infrastructure/test-suite/result-storage-service';
 import type { Collection } from '../types/collection';
+import type { TestSuite } from '../infrastructure/test-suite/interfaces';
 import type { ExecutionResult } from '../types/types';
 import {
   findRequestInCollection,
@@ -53,7 +55,8 @@ import { resolveResultGrouping } from './result-grouping';
 import type {
   RunCollectionOptions,
   RunRequestOptions,
-  RunSuiteOptions
+  RunSuiteOptions,
+  RunSuitesOptions
 } from './runtime-contracts';
 import { SuiteExecutor } from './suite-executor';
 
@@ -367,6 +370,82 @@ export async function runFolder(
 }
 
 /**
+ * Execute multiple test suites as a single combined run.
+ * Suites are wrapped in block nodes (one per suite) so results are grouped.
+ * Returns typed result; never calls process.exit.
+ */
+export async function runSuites(options: RunSuitesOptions): Promise<unknown> {
+  const container = createNodeContainer(options.workspaceFolder);
+
+  try {
+    container.scriptExecutor?.beginRun?.();
+    const testSuiteService = container.testSuite;
+    const configService = container.config;
+    const suitesDir = configService?.getSuitesPath?.() ?? '';
+
+    const suiteIds = options.suiteIds ?? [];
+    if (suiteIds.length === 0) {
+        throw new Error('At least one suite ID is required');
+    }
+
+    const suites: TestSuite[] = [];
+    for (const id of suiteIds) {
+        const suite = await testSuiteService.getSuite(id);
+        if (suite) suites.push(suite);
+    }
+
+    if (suites.length === 0) {
+        throw new Error('No suites found for the given IDs');
+    }
+
+    // Build composite suite: one block node per suite
+    const compositeSuite: TestSuite = {
+        id: `composite-${Date.now()}`,
+        name: options.name ?? suites.map(s => s.name).join(' + '),
+        nodes: suites.map(suite => ({
+            type: 'block' as const,
+            name: suite.name,
+            nodes: materializeExternalContent(
+                (suite.nodes ?? []) as any[],
+                resolveSuiteDirectory(suitesDir, suite),
+                suite.scripts
+            ),
+            enabled: true,
+        })),
+        config: {
+            iterations: options.iterations ?? 1,
+            delayBetweenRequests: options.delay ?? 0,
+            stopOnError: options.stopOnError ?? false,
+            readFromSharedSession: false,
+            writeToSharedSession: false,
+            loadPersistedEnvironmentValues: false,
+            usePersistentCookieJar: false,
+        },
+        isTemporary: true,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+    };
+
+    return new SuiteExecutor(container).execute(compositeSuite, {
+        environment: options.environment,
+        iterations: options.iterations,
+        stopOnError: options.stopOnError,
+        delay: options.delay,
+        requestFilter: options.requestFilter,
+        include: options.include,
+        reporters: options.reporters,
+        concurrency: options.concurrency,
+        variables: options.variables
+    }, 'suite');
+  } catch (err) {
+    throw err;
+  } finally {
+    container.scriptExecutor?.endRun?.();
+    disposeContainerResources(container);
+  }
+}
+
+/**
  * Execute a test suite without MCP server overhead.
  * Returns typed result; never calls process.exit.
  */
@@ -382,7 +461,14 @@ export async function runSuite(options: RunSuiteOptions): Promise<unknown> {
       throw new Error(`Test suite "${options.suiteId}" not found`);
     }
 
-    return new SuiteExecutor(container).execute(suite, {
+    // Construct suite directory path for external script resolution
+    const configService = (container as any).config;
+    const suitesDir = configService?.getSuitesPath?.() ?? '';
+    // Supports both the new format (`<suites>/[folder/]<id>/suite.json`) and the
+    // legacy flat format (`<suites>/[folder/]<id>.suite.json`).
+    const suiteDir = resolveSuiteDirectory(suitesDir, suite);
+
+    return new SuiteExecutor(container, suiteDir).execute(suite, {
       environment: options.environment,
       iterations: options.iterations,
       stopOnError: options.stopOnError,

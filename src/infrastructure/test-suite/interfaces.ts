@@ -45,13 +45,20 @@ export interface SuiteFlowNodeBase {
 export interface SuiteRequestNode extends SuiteFlowNodeBase {
     type: 'request';
     request: SuiteRequest;
+    /** Inline pre-request script executed before the request is sent. */
+    preRequestScript?: string[];
     /** Inline post-response script executed after the request completes. */
     postResponseScript?: string[];
 }
 
 export interface SuiteBlockNode extends SuiteFlowNodeBase {
     type: 'block';
+    name: string;
     nodes: SuiteFlowNode[];
+    /** Storage mode. Default: 'inline'. */
+    storage?: 'inline' | 'external';
+    /** External file reference (only when storage === 'external'). Relative to suite directory. */
+    blockRef?: string;
 }
 
 export interface SuiteElseIfBranch {
@@ -101,10 +108,12 @@ export interface SuiteWhileNode extends SuiteFlowNodeBase {
 
 export interface SuiteScriptNode extends SuiteFlowNodeBase {
     type: 'script';
-    /** Inline script source */
+    /** Inline script source (only when storage === 'inline') */
     script?: string | string[];
-    /** Reusable script key from TestSuite.scripts */
+    /** Script reference — key (inline) or file name (external) */
     scriptRef?: string;
+    /** Storage mode. Default: 'inline'. */
+    storage?: 'inline' | 'external';
     /** Optional phase hint. Defaults to 'pre'. */
     phase?: 'pre' | 'post';
 }
@@ -186,12 +195,24 @@ export interface TestSuite {
     ai_generated?: boolean;
     /** Phase 2a/2b drift hook: endpoint ids this suite was derived from */
     derived_from?: string[];
+    /** Pinned collection versions (collectionId -> version) for drift detection */
+    collectionVersions?: Record<string, string>;
     /** Creation timestamp */
     createdAt: number;
     /** Last update timestamp */
     updatedAt: number;
     /** Relative folder path within the suites directory (empty string for root-level suites) */
     folderPath?: string;
+    /**
+     * Optional directory used to resolve external scripts/blocks for this suite.
+     * Set when editing an external block in an otherwise temporary panel.
+     */
+    suiteDirOverride?: string;
+    /**
+     * When set, saving writes the suite definition back to this block file
+     * (`{ id, name, nodes }`) instead of creating a suite on disk.
+     */
+    externalBlockPath?: string;
 }
 
 /**
@@ -280,6 +301,14 @@ export interface ITestSuiteService {
     createSuite(name: string): Promise<TestSuite>;
     getSuite(id: string): Promise<TestSuite | undefined>;
     getAllSuites(): Promise<TestSuite[]>;
+    getAllSuiteIds(): Promise<string[]>;
+    getSuiteIdsInFolder(folderPath: string): Promise<string[]>;
+    getSuitesInFolder(folderPath: string): Promise<TestSuite[]>;
+    getAllFolders(): string[];
+    createFolder(folderPath: string): Promise<void>;
+    renameFolder(oldPath: string, newPath: string): Promise<void>;
+    deleteFolder(folderPath: string, deleteSuites?: boolean): Promise<void>;
+    moveFolder(oldPath: string, newPath: string): Promise<void>;
     updateSuite(suite: TestSuite): Promise<void>;
     deleteSuite(id: string): Promise<boolean>;
     

@@ -12,8 +12,10 @@ import {
   runResultsKnowledgeSource,
   workspaceKnowledgeSource,
 } from '../../infrastructure/ai/ai-context';
+import { diagnoseRequest, formatDiagnostics } from '../../infrastructure/analysis/request-diagnostics';
 import { extractJsonFromLlm, withAiRetry } from '../../infrastructure/ai/ai-utils';
 import { applyEnvSuggestionsToItems, detectEnvSuggestions } from '../../infrastructure/analysis/env-suggester';
+import { suggestStructuralImprovements, applyStructuralSuggestions } from '../../infrastructure/analysis/collection-enhancer';
 import { OpenApiImporter } from '../../infrastructure/openapi/openapi-importer';
 import { OpenApiExporter } from '../../infrastructure/openapi/openapi-exporter';
 import { SchemaInferenceService } from '../../infrastructure/openapi/schema-inference-service';
@@ -370,9 +372,14 @@ export const aiHandlers: McpToolHandler[] = [
         let diagnosis = '';
         let suggestedFixes: string[] = [];
 
+        // Run deterministic diagnostic checks before AI call.
+        const diagnostics = diagnoseRequest(result as Record<string, unknown>);
+        const diagnosticText = formatDiagnostics(diagnostics);
+
         // Prefer a real LLM diagnosis when a provider is configured.
         if (services.aiProvider && (requestError || failedAssertions.length > 0)) {
           const businessContext = [
+            diagnosticText,
             workspaceKnowledgeSource(services.workspaceFolder).snapshot().body,
             runResultsKnowledgeSource(runStore, runIdArg).snapshot().body,
           ]
@@ -432,6 +439,7 @@ export const aiHandlers: McpToolHandler[] = [
               : requestError
                 ? ['Verify the URL is correct and reachable', 'Check all required environment variables are set', 'Inspect authentication headers']
                 : failedAssertions.map((a) => `Fix assertion "${a.name}": ${a.message ?? 'expected value mismatch'}`),
+          diagnostics,
         };
       }
 
@@ -1191,6 +1199,58 @@ export const aiHandlers: McpToolHandler[] = [
           placeholders: [...placeholders],
           iterations,
         },
+      };
+    },
+  },
+  {
+    toolNames: [GENERIC_TOOL_NAMES.suggestStructuralImprovements],
+    handle({ args, services, collections }) {
+      const col = resolveCollectionByLabel(args.collection, collections);
+      const suggestions = suggestStructuralImprovements(col);
+      return {
+        collection: col.name,
+        suggestions,
+        count: suggestions.length,
+        message: suggestions.length > 0
+          ? `${suggestions.length} structural improvement(s) suggested. Review and apply with apply_structural_improvements.`
+          : 'No structural improvements suggested. Collection looks clean.',
+      };
+    },
+  },
+
+  {
+    toolNames: [GENERIC_TOOL_NAMES.applyStructuralImprovements],
+    async handle({ args, services, collections }) {
+      const col = resolveCollectionByLabel(args.collection, collections);
+      const rawImprovements = args.improvements;
+      if (!Array.isArray(rawImprovements) || rawImprovements.length === 0) {
+        throw new Error('"improvements" must be a non-empty array');
+      }
+
+      // Convert raw improvements to StructuralSuggestion format
+      const suggestions = (rawImprovements as Array<{ targetId: string; type: string; proposedValue?: string }>).map((item) => ({
+        type: item.type as any,
+        targetId: item.targetId,
+        description: '',
+        proposedValue: item.proposedValue,
+      }));
+
+      // Apply structural suggestions (mutates collection in place)
+      const { applied, skipped } = applyStructuralSuggestions(col, suggestions);
+
+      // Persist changes to disk
+      if (applied > 0) {
+        await services.collection.saveCollection(col);
+      }
+
+      return {
+        collection: col.name,
+        applied,
+        skipped,
+        totalSuggestions: suggestions.length,
+        message: applied > 0
+          ? `${applied} improvement(s) applied and saved. ${skipped} skipped (no applicable changes).`
+          : `No improvements applied. ${skipped} skipped.`,
       };
     },
   },
