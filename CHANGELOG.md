@@ -5,6 +5,12 @@ All notable changes to @http-forge/core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.1.3 - 2026-12-02
+
+### Fixed
+
+- `UrlBuilder` now distinguishes an optional trailing path parameter (`:folderId?`) from the query delimiter, so an empty optional segment is dropped instead of being left as a literal `:folderId`.
+
 ## 1.1.2 - 2026-11-30
 
 ### Added

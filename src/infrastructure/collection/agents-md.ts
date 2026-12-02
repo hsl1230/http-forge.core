@@ -218,7 +218,19 @@ export function ensureForgeWorkspaceFiles(forgeDir: string): void {
     }
 
     writeFileIfMissing(path.join(assetsDir, 'http-forge-globals.d.ts'), readTemplateFile('http-forge-globals.d.ts', 'declare const pm: any;\ndeclare const ctx: any;\ndeclare const hf: any;\n'));
-    writeFileIfMissing(path.join(assetsDir, 'jsconfig.json'), readTemplateFile('jsconfig.json', JSON.stringify({ compilerOptions: { target: 'ES2020', module: 'commonjs', allowJs: true, checkJs: false, types: ['node'], typeRoots: ['./lib/node_modules/@types'] }, include: ['**/*.js', '**/*.d.ts'], exclude: ['lib/**', 'node_modules/**'] }, null, 2) + '\n'));
+    writeFileIfMissing(path.join(assetsDir, 'jsconfig.json'), readTemplateFile('jsconfig.json', JSON.stringify({ compilerOptions: { target: 'ES2020', module: 'commonjs', allowJs: true, checkJs: false, types: ['node'], typeRoots: ['./lib/node_modules/@types'] }, include: ['**/*.js', '**/*.d.ts'], exclude: ['lib/node_modules/**', 'lib/schemas/**', 'node_modules/**'] }, null, 2) + '\n'));
+    // Migrate stale jsconfig that excluded all of lib/** (broke IntelliSense for shared modules like suite-driver.js).
+    const jsconfigPath = path.join(assetsDir, 'jsconfig.json');
+    if (fs.existsSync(jsconfigPath)) {
+        try {
+            const jsconfigContent = fs.readFileSync(jsconfigPath, 'utf-8');
+            if (jsconfigContent.includes('"lib/**"')) {
+                fs.writeFileSync(jsconfigPath, readTemplateFile('jsconfig.json', '{\"compilerOptions\":{\"target\":\"ES2020\",\"module\":\"commonjs\",\"allowJs\":true,\"checkJs\":false,\"types\":[\"node\"],\"typeRoots\":[\"./lib/node_modules/@types\"]},\"include\":[\"**/*.js\",\"**/*.d.ts\"],\"exclude\":[\"lib/node_modules/**\",\"lib/schemas/**\",\"node_modules/**\"]}'), 'utf-8');
+            }
+        } catch {
+            // Ignore migration errors.
+        }
+    }
     writeFileIfMissing(path.join(libDir, 'package.json'), readTemplateFile('lib-package.json', JSON.stringify({ name: 'lib', version: '1.0.0', main: 'index.js', scripts: { test: 'node --test' }, author: '', license: 'ISC', description: '', dependencies: { yaml: '^2.8.2', lodash: '^4.17.21', moment: '^2.30.1', 'crypto-js': '^4.2.0', xml2js: '^0.6.2', tv4: '^1.3.0', ajv: '^8.17.1', cheerio: '^1.1.2' }, devDependencies: { '@types/node': '^20.0.0', '@types/lodash': '^4.17.0', '@types/moment': '^2.13.0' } }, null, 2) + '\n'));
 }
 
