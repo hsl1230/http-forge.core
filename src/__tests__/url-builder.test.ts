@@ -29,4 +29,21 @@ describe('UrlBuilder', () => {
         expect(builder.buildUrl('https://example.test:8443/users/:id', { id: '7' }, { expand: 'roles' }))
             .toBe('https://example.test:8443/users/7?expand=roles');
     });
+
+    it('drops an empty optional trailing path parameter instead of treating ? as a query', () => {
+        const builder = new UrlBuilder();
+
+        expect(builder.buildUrl(
+            'https://example.test/content/:type/:id/favorites/:folderId?',
+            { type: 'INVALIDTYPE', id: '1', folderId: '' },
+        )).toBe('https://example.test/content/INVALIDTYPE/1/favorites/');
+    });
+
+    it('extracts an optional trailing path parameter', () => {
+        const builder = new UrlBuilder();
+
+        expect(builder.extractPathParams(
+            'https://example.test/content/:type/:id/favorites/:folderId?',
+        )).toEqual(['type', 'id', 'folderId']);
+    });
 });

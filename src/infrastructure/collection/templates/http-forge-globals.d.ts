@@ -295,6 +295,26 @@ interface HttpForgeExpectChain {
     by(delta: number): HttpForgeExpectChain;
 }
 
+interface HttpForgeVault {
+    /**
+     * Read a secret from a configured HTTP Forge secret provider.
+     *
+     * The key uses the same provider/path form as a `{{secret:...}}` token,
+     * but without the surrounding braces, for example:
+     *
+     * ```ts
+     * const password = await pm.vault.get('gcp/http-forge-bundle.sit.CI_PP_SQD05_T012_PASSWORD');
+     * pm.variables.set('resolvedPassword', password);
+     * ```
+     *
+     * Returns `undefined` when the provider cannot resolve the key. Secret
+     * values are never persisted by `set`/`unset` because the vault is read-only.
+     */
+    get(key: string): Promise<string | undefined>;
+    set(key: string, value: any): void;
+    unset(key: string): void;
+}
+
 interface HttpForgePm {
     request: HttpForgeRequest;
     response: HttpForgeResponse;
@@ -302,6 +322,19 @@ interface HttpForgePm {
     globals: HttpForgeVariableScope;
     collectionVariables: HttpForgeVariableScope;
     variables: HttpForgeVariableScope;
+    /**
+     * Read-only access to HTTP Forge secret providers.
+     *
+     * Example:
+     * ```ts
+     * const password = await pm.vault.get('gcp/http-forge-bundle.sit.CI_PP_SQD05_T012_PASSWORD');
+     * pm.variables.set('resolvedPassword', password);
+     * ```
+     *
+     * Use `{{resolvedPassword}}` in the request after setting it. `pm.vault.get`
+     * is asynchronous; `set` and `unset` are intentionally read-only and throw.
+     */
+    vault: HttpForgeVault;
     iterationData: { get(key: string): any; has(key: string): boolean; toObject(): Record<string, any>; toJSON(): string };
     cookies: {
         get(name: string): string | undefined;

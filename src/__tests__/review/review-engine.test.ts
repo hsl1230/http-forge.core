@@ -145,18 +145,33 @@ describe('reviewSuiteRun — rule engine', () => {
         {
           type: 'request',
           request: { collectionId: 'c1', collectionName: 'C', requestId: 'r1', name: 'Executed', method: 'GET', folderPath: '' },
-          postResponseScript: ['pm.test("status is 200", () => pm.response.to.have.status(200));'],
+        },
+        {
+          type: 'script',
+          name: 'Executed assertions',
+          phase: 'post',
+          script: 'pm.test("status is 200", () => pm.response.to.have.status(200));',
         },
         {
           type: 'request',
           request: { collectionId: 'c1', collectionName: 'C', requestId: 'r2', name: 'Never Ran', method: 'GET', folderPath: '' },
         },
+        {
+          type: 'request',
+          request: { collectionId: 'c1', collectionName: 'C', requestId: 'r3', name: 'Asserted Never Ran', method: 'GET', folderPath: '' },
+        },
+        {
+          type: 'script',
+          name: 'Asserted Never Ran assertions',
+          phase: 'post',
+          script: 'pm.test("status is 200", () => pm.response.to.have.status(200));',
+        },
       ],
     };
     const report = reviewSuiteRun(suite, [{ name: 'Executed', method: 'GET', status: 200 }]);
-    const coverage = report.findings.find((f) => f.title === 'Suite request never ran');
-    expect(coverage).toBeDefined();
-    expect(coverage!.requestName).toBe('Never Ran');
+    const coverage = report.findings.filter((f) => f.title === 'Suite request never ran');
+    expect(coverage).toHaveLength(1);
+    expect(coverage[0].requestName).toBe('Never Ran');
   });
 });
 

@@ -863,7 +863,7 @@ export const aiHandlers: McpToolHandler[] = [
         services.environmentConfig,
         new SchemaInferenceService({} as never, {} as never, {} as never)
       );
-      const architect = new ApiArchitectService(importer, exporter, provider);
+      const architect = new ApiArchitectService(importer, exporter, provider, services.collection);
 
       const result = await architect.designFromIntent(intent, {
         collectionName: typeof args.collectionName === 'string' ? args.collectionName : undefined,
@@ -919,7 +919,7 @@ export const aiHandlers: McpToolHandler[] = [
         suite: {
           id: result.suite.id,
           name: result.suite.name,
-          nodeCount: result.suite.nodes.length,
+          nodeCount: result.suite.nodes.filter((node) => node.type === 'request').length,
         },
         workflowChains: result.workflows.map((chain) => ({
           id: chain.id,

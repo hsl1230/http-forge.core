@@ -29,6 +29,7 @@ export {
 } from './endpoint-to-request';
 export type { CollectionRequestItem } from './endpoint-to-request';
 export {
+  buildStatusAssertionScript,
   generateSuiteFromEndpoints,
   suiteIdFromName,
   generateFlowFromEndpoints,

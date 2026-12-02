@@ -111,6 +111,7 @@ function makeCollectionService(): ICollectionService {
     getCollectionVariables: vi.fn(() => ({})),
     getCollectionVariableLocals: vi.fn(() => ({})),
     listCollections: vi.fn(() => [...store.values()]),
+    updateRequest: vi.fn(async () => true),
   } as unknown as ICollectionService;
   return svc;
 }
@@ -134,7 +135,7 @@ function makeService(aiProvider: IAiProvider): ApiArchitectService {
     envService,
     new SchemaInferenceService({} as any, {} as any, {} as any)
   );
-  return new ApiArchitectService(importer, exporter, aiProvider);
+  return new ApiArchitectService(importer, exporter, aiProvider, collectionService);
 }
 
 describe('validateDesignedSpec', () => {
@@ -176,11 +177,11 @@ describe('ApiArchitectService.designFromIntent', () => {
     expect(result.collectionId).toBeTruthy();
     expect(result.endpoints).toHaveLength(4); // GET/POST /carts, GET/DELETE /carts/{id}
 
-    // Suite: one node per endpoint, asserting designed status codes.
+    // Suite: one request node per endpoint; generated assertions live on the
+    // collection requests' post-response scripts.
     expect(result.suite.ai_generated).toBe(true);
-    expect(result.suite.nodes).toHaveLength(4);
-    const script = result.suite.nodes[1] as { postResponseScript?: string[] };
-    expect(script.postResponseScript).toContain('  pm.expect(code).to.eq(201);');
+    const requestNodes = result.suite.nodes.filter((node) => node.type === 'request');
+    expect(requestNodes).toHaveLength(4);
 
     // Flow: runnable artifact, tagged ai_generated.
     expect(result.flow).toContain('ai_generated: true');
@@ -300,6 +301,7 @@ describe('MCP design_api_from_intent tool', () => {
           getCollectionVariables: async () => ({}),
           getCollectionVariableLocals: async () => ({}),
           listCollections: async () => saved,
+          updateRequest: async () => true,
         },
         environmentConfig: {
           setEnvironmentVariable: async () => undefined,

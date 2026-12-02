@@ -2,11 +2,12 @@
  * Phase 2a — Workflow discovery (L3).
  *
  * Analyzes discovered endpoints to find cross-request chains, emitted as
- * suite flow-graph nodes (`request` + `if`/`for` + `script`):
+ * suite flow-graph nodes (`request` + `script` + `if`/`for`):
  *
  *  - AUTH chains: a token-producing endpoint (login/token/oauth) → protected
- *    endpoints (`auth.required`). The producer's post-response script extracts
- *    the token into a variable; an `if` gate runs dependents only when present.
+ *    endpoints (`auth.required`). The producer is followed by a post-response
+ *    `script` node that extracts the token into a variable; an `if` gate runs
+ *    dependents only when present.
  *  - CRUD chains: a create endpoint (`POST /x`) → id-scoped dependents
  *    (`GET/PUT/DELETE /x/{id}`). The producer captures the created id; the
  *    dependents run inside a `for` loop over one iteration.
@@ -15,7 +16,7 @@
  * chains. Deterministic: chains are emitted sorted by producer path.
  */
 
-import type { SuiteFlowNode, SuiteRequestNode } from '../test-suite/interfaces';
+import type { SuiteFlowNode, SuiteRequestNode, SuiteScriptNode } from '../test-suite/interfaces';
 import type { DiscoveredApi } from './types';
 
 export interface WorkflowProducer {
@@ -110,7 +111,7 @@ function toDependent(ep: DiscoveredApi): WorkflowDependent {
   };
 }
 
-function makeRequestNode(ep: DiscoveredApi, options: WorkflowDiscoveryOptions, postResponseScript?: string[]): SuiteRequestNode {
+function makeRequestNode(ep: DiscoveredApi, options: WorkflowDiscoveryOptions): SuiteRequestNode {
   return {
     type: 'request',
     name: ep.source?.symbolName || `${ep.method || 'GET'} ${ep.pathExpression}`,
@@ -123,7 +124,16 @@ function makeRequestNode(ep: DiscoveredApi, options: WorkflowDiscoveryOptions, p
       folderPath: options.folderPath ?? '',
       enabled: true,
     },
-    ...(postResponseScript ? { postResponseScript } : {}),
+  };
+}
+
+/** Post-response capture node inserted after a producer request. */
+function makeCaptureNode(name: string, script: string): SuiteScriptNode {
+  return {
+    type: 'script',
+    name,
+    phase: 'post',
+    script,
   };
 }
 
@@ -146,18 +156,21 @@ export function discoverWorkflows(
     const dependents = protectedEndpoints.filter((dep) => dep.id !== producer.id);
     if (dependents.length === 0) continue;
 
-    const producerNode = makeRequestNode(producer, options, [
-      'const body = (() => {',
-      "  try { return JSON.parse(lastResult?.response?.body || '{}'); } catch { return {}; }",
-      '})();',
-      `const token = body.token || body.access_token || body.id_token || body.jwt;`,
-      `if (token) pm.variables.set('${AUTH_VAR_NAME}', token);`,
-    ]);
+    const producerNode = makeRequestNode(producer, options);
+    const captureNode = makeCaptureNode(
+      `${producerNode.name} token capture`,
+      [
+        'const body = pm.response.json() || {};',
+        'const token = body.token || body.access_token || body.id_token || body.jwt;',
+        `if (token) pm.variables.set('${AUTH_VAR_NAME}', token);`,
+      ].join('\n')
+    );
 
     const thenNodes = dependents.map((dep) => makeRequestNode(dep, options));
 
     const nodes: SuiteFlowNode[] = [
       producerNode,
+      captureNode,
       {
         type: 'if',
         if: `!!pm.variables.get('${AUTH_VAR_NAME}')`,
@@ -197,18 +210,21 @@ export function discoverWorkflows(
 
     const varName = `${resource.replace(/[^a-zA-Z0-9]/g, '_')}Id`;
 
-    const producerNode = makeRequestNode(create, options, [
-      'const body = (() => {',
-      "  try { return JSON.parse(lastResult?.response?.body || '{}'); } catch { return {}; }",
-      '})();',
-      `const id = body.id ?? body.${resource}?.id;`,
-      `if (id !== undefined) pm.variables.set('${varName}', id);`,
-    ]);
+    const producerNode = makeRequestNode(create, options);
+    const captureNode = makeCaptureNode(
+      `${producerNode.name} id capture`,
+      [
+        'const body = pm.response.json() || {};',
+        `const id = body.id ?? body.${resource}?.id;`,
+        `if (id !== undefined) pm.variables.set('${varName}', id);`,
+      ].join('\n')
+    );
 
     const thenNodes = idDependents.map((dep) => makeRequestNode(dep, options));
 
     const nodes: SuiteFlowNode[] = [
       producerNode,
+      captureNode,
       {
         type: 'if',
         if: `pm.variables.get('${varName}') !== undefined`,

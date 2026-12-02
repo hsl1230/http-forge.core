@@ -49,6 +49,13 @@ describe('buildAgentsMdContent', () => {
         expect(content).toContain('## Same-Workspace Code and Docs — Read Before Generating');
         expect(content).toContain('## Business Knowledge');
     });
+
+    it('documents request-level scripts and rejects node-level script fields', () => {
+        const content = buildAgentsMdContent();
+        expect(content).toContain('nodes do not support');
+        expect(content).toContain('`preRequestScript`/`postResponseScript`');
+        expect(content).toContain('Use a `script`');
+    });
 });
 
 describe('readAgentsMdVersion', () => {

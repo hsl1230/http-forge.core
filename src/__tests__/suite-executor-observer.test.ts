@@ -1,0 +1,444 @@
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConfigService } from '../infrastructure/config/config-service';
+import { ScriptExecutor } from '../infrastructure/script/script-executor';
+import type { CollectionRequest } from '../types/types';
+
+vi.mock('../runtime/node-bootstrap', () => ({
+    createNodeContainer: vi.fn(),
+}));
+
+import { runSuite } from '../runtime/direct-execution';
+import { createNodeContainer } from '../runtime/node-bootstrap';
+import { SuiteExecutor } from '../runtime/suite-executor';
+import type { ISuiteRunObserver } from '../runtime/suite-run-observer';
+
+interface FakeCollection {
+    id: string;
+    name: string;
+    items: any[];
+    scripts?: any;
+    auth?: any;
+    findRequest: (collectionId: string, requestId: string) => CollectionRequest | undefined;
+}
+
+function createRequest(overrides: Partial<CollectionRequest> = {}): CollectionRequest {
+    return {
+        id: 'req-1',
+        name: 'Request One',
+        method: 'GET',
+        url: 'http://example.test/one',
+        ...overrides,
+    } as CollectionRequest;
+}
+
+function createSuite(overrides: Record<string, unknown> = {}) {
+    return {
+        id: 'suite-observer',
+        name: 'Suite Observer Test',
+        requests: [],
+        nodes: [],
+        config: {
+            iterations: 1,
+            delayBetweenRequests: 0,
+            stopOnError: false,
+            readFromSharedSession: false,
+            writeToSharedSession: false,
+        },
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        ...overrides,
+    };
+}
+
+function requestNode(request: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
+    return {
+        type: 'request',
+        request: {
+            collectionId: 'col-1',
+            collectionName: 'Collection One',
+            folderPath: '',
+            ...request,
+        },
+        ...overrides,
+    };
+}
+
+describe('SuiteExecutor observer and flow hooks', () => {
+    const workspaces: string[] = [];
+    const suitesByWorkspace = new Map<string, any>();
+    const collectionsByWorkspace = new Map<string, Map<string, FakeCollection>>();
+    let executedUrls: string[];
+    let capturedVariables: Record<string, unknown>[];
+    let consoleBatches: Array<{ output: string[]; phase: string }>;
+    let fakeHttp: { execute: (options: any) => Promise<any> };
+
+    afterEach(() => {
+        for (const workspace of workspaces) {
+            fs.rmSync(workspace, { recursive: true, force: true });
+        }
+        workspaces.length = 0;
+        suitesByWorkspace.clear();
+        collectionsByWorkspace.clear();
+        vi.clearAllMocks();
+    });
+
+    beforeEach(() => {
+        executedUrls = [];
+        capturedVariables = [];
+        consoleBatches = [];
+
+        fakeHttp = {
+            execute: async (options: any) => {
+                executedUrls.push(options.url);
+                return {
+                    status: 200,
+                    statusText: 'OK',
+                    headers: {},
+                    body: '{}',
+                    time: 1,
+                    cookies: [],
+                };
+            },
+        };
+
+        (createNodeContainer as any).mockImplementation((workspaceFolder: string) => {
+            const globals: Record<string, string> = {};
+            const envVars: Record<string, string> = {};
+            const collections = collectionsByWorkspace.get(workspaceFolder) ?? new Map<string, FakeCollection>();
+
+            return {
+                testSuite: {
+                    getSuite: async (id: string) => {
+                        const suite = suitesByWorkspace.get(workspaceFolder);
+                        if (suite?.id === id) return suite;
+                        return undefined;
+                    },
+                    dispose: () => {},
+                },
+                collection: {
+                    getCollection: (id: string) => collections.get(id),
+                    findRequest: (collectionId: string, requestId: string) =>
+                        collections.get(collectionId)?.findRequest(collectionId, requestId),
+                    dispose: () => {},
+                },
+                environmentConfig: {
+                    getSelectedEnvironment: () => 'dev',
+                    getResolvedEnvironment: () => ({ variables: { ...envVars } }),
+                    setEnvironmentVariable: (key: string, value: string) => { envVars[key] = value; },
+                    deleteEnvironmentVariable: (key: string) => { delete envVars[key]; },
+                    clearEnvironmentVariables: () => {
+                        for (const key of Object.keys(envVars)) delete envVars[key];
+                    },
+                    getGlobalVariables: () => ({ ...globals }),
+                    setGlobalVariable: (key: string, value: string) => { globals[key] = value; },
+                    deleteGlobalVariable: (key: string) => { delete globals[key]; },
+                    clearGlobalVariables: () => {
+                        for (const key of Object.keys(globals)) delete globals[key];
+                    },
+                    dispose: () => {},
+                },
+                scriptExecutor: new ScriptExecutor(),
+                httpRequest: fakeHttp,
+                requestPreparer: {
+                    prepareRequest: async (
+                        request: CollectionRequest,
+                        _environment: string,
+                        _resolvedEnv: unknown,
+                        variables: Record<string, unknown>
+                    ) => {
+                        capturedVariables.push({ ...variables });
+                        return {
+                            url: request.url,
+                            method: request.method,
+                            headers: {},
+                            body: { type: 'none', content: null },
+                            params: {},
+                            query: {},
+                        };
+                    },
+                },
+                config: new ConfigService(workspaceFolder),
+                console: { dispose: () => {} },
+                persistentCookieJar: {
+                    setCookiesFromResponse: async () => {},
+                    getCookieHeader: async () => undefined,
+                },
+                dispose: () => {},
+            };
+        });
+    });
+
+    function makeCollection(requests: CollectionRequest[]): FakeCollection {
+        const collection: FakeCollection = {
+            id: 'col-1',
+            name: 'Collection One',
+            items: requests.map((request) => ({ type: 'request', ...request })),
+            findRequest: (_collectionId: string, requestId: string) =>
+                requests.find((request) => request.id === requestId),
+        };
+        return collection;
+    }
+
+    function seed(workspace: string, suite: any, requests: CollectionRequest[]): void {
+        suitesByWorkspace.set(workspace, suite);
+        const collections = new Map<string, FakeCollection>();
+        collections.set('col-1', makeCollection(requests));
+        collectionsByWorkspace.set(workspace, collections);
+    }
+
+    it('reports lifecycle events and applies data rows per iteration', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const request = createRequest({
+            id: 'A',
+            name: 'A',
+            url: 'http://example.test/a',
+            scripts: {
+                preRequest: `console.log('row', pm.iterationData.get('user'));`,
+            },
+        });
+        const suite = createSuite({
+            nodes: [requestNode({ requestId: 'A', name: 'A', method: 'GET' })],
+            config: {
+                iterations: 2,
+                delayBetweenRequests: 0,
+                stopOnError: false,
+                readFromSharedSession: false,
+                writeToSharedSession: false,
+            },
+        });
+        seed(workspace, suite, [request]);
+
+        const events: string[] = [];
+        const observer: ISuiteRunObserver = {
+            onRunStart: (info) => events.push(`start:${info.totalRequests}:${info.iterations}`),
+            onRequestResult: (info) => events.push(`result:${info.result.name}:${info.iteration}:${info.completedCount}`),
+            onProgress: (progress) => events.push(`progress:${progress.current}/${progress.total}`),
+            onRunFinish: (info) => events.push(`finish:${info.status}:${info.summary.passed}/${info.summary.failed}`),
+        };
+
+        const output = await runSuite({
+            workspaceFolder: workspace,
+            suiteId: suite.id,
+            dataRows: [{ user: 'alice' }, { user: 'bob' }],
+            observer,
+            onConsoleOutput: (outputLines, source) => {
+                consoleBatches.push({ output: outputLines, phase: source.phase });
+            },
+        }) as any;
+
+        expect(output.summary.allPassed).toBe(true);
+        expect(output.summary.total).toBe(2);
+        expect(executedUrls).toEqual(['http://example.test/a', 'http://example.test/a']);
+        expect(capturedVariables.map((vars) => vars.user)).toEqual(['alice', 'bob']);
+        expect(consoleBatches.map((batch) => batch.output.join(' '))).toEqual(['[log] row alice', '[log] row bob']);
+        expect(events[0]).toBe('start:2:2');
+        expect(events).toContain('result:A:1:1');
+        expect(events).toContain('result:A:2:2');
+        expect(events).toContain('finish:completed:2/0');
+        expect(events.filter((event) => event.startsWith('progress:'))).toHaveLength(2);
+    });
+
+    it('honors pm.setNextRequest by jumping to the first matching sibling', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const requests = [
+            createRequest({
+                id: 'A',
+                name: 'A',
+                url: 'http://example.test/a',
+                scripts: { postResponse: `pm.setNextRequest('C');` },
+            }),
+            createRequest({ id: 'B', name: 'B', url: 'http://example.test/b' }),
+            createRequest({ id: 'C', name: 'C', url: 'http://example.test/c' }),
+        ];
+        const suite = createSuite({
+            nodes: [
+                requestNode({ requestId: 'A', name: 'A', method: 'GET' }),
+                requestNode({ requestId: 'B', name: 'B', method: 'GET' }),
+                requestNode({ requestId: 'C', name: 'C', method: 'GET' }),
+            ],
+        });
+        seed(workspace, suite, requests);
+
+        const executedNames: string[] = [];
+        const observer: ISuiteRunObserver = {
+            onRequestResult: (info) => executedNames.push(info.result.name),
+        };
+
+        const output = await runSuite({
+            workspaceFolder: workspace,
+            suiteId: suite.id,
+            observer,
+        }) as any;
+
+        expect(executedUrls).toEqual(['http://example.test/a', 'http://example.test/c']);
+        expect(executedNames).toEqual(['A', 'C']);
+        expect(output.summary.total).toBe(2);
+    });
+
+    it('stops the run when pm.setNextRequest(null) is used', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const requests = [
+            createRequest({
+                id: 'A',
+                name: 'A',
+                url: 'http://example.test/a',
+                scripts: { postResponse: `pm.setNextRequest(null);` },
+            }),
+            createRequest({ id: 'B', name: 'B', url: 'http://example.test/b' }),
+        ];
+        const suite = createSuite({
+            nodes: [
+                requestNode({ requestId: 'A', name: 'A', method: 'GET' }),
+                requestNode({ requestId: 'B', name: 'B', method: 'GET' }),
+            ],
+        });
+        seed(workspace, suite, requests);
+
+        await runSuite({ workspaceFolder: workspace, suiteId: suite.id });
+
+        expect(executedUrls).toEqual(['http://example.test/a']);
+    });
+
+    it('stops and reports an unresolved pm.setNextRequest target', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const requests = [
+            createRequest({
+                id: 'A',
+                name: 'A',
+                url: 'http://example.test/a',
+                scripts: { postResponse: `pm.setNextRequest('missing');` },
+            }),
+            createRequest({ id: 'B', name: 'B', url: 'http://example.test/b' }),
+        ];
+        const suite = createSuite({
+            nodes: [
+                requestNode({ requestId: 'A', name: 'A', method: 'GET' }),
+                requestNode({ requestId: 'B', name: 'B', method: 'GET' }),
+            ],
+        });
+        seed(workspace, suite, requests);
+
+        const warnings: string[] = [];
+        await runSuite({
+            workspaceFolder: workspace,
+            suiteId: suite.id,
+            observer: { onLog: (level, message) => { if (level === 'warn') warnings.push(message); } },
+        });
+
+        expect(executedUrls).toEqual(['http://example.test/a']);
+        expect(warnings.some((message) => message.includes('"missing"'))).toBe(true);
+    });
+
+    it('propagates a nested jump to a later top-level request', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const requests = [
+            createRequest({
+                id: 'A',
+                name: 'A',
+                url: 'http://example.test/a',
+                scripts: { postResponse: `pm.setNextRequest('C');` },
+            }),
+            createRequest({ id: 'B', name: 'B', url: 'http://example.test/b' }),
+            createRequest({ id: 'C', name: 'C', url: 'http://example.test/c' }),
+        ];
+        const suite = createSuite({
+            nodes: [
+                {
+                    type: 'block',
+                    name: 'Block',
+                    nodes: [
+                        requestNode({ requestId: 'A', name: 'A', method: 'GET' }),
+                        requestNode({ requestId: 'B', name: 'B', method: 'GET' }),
+                    ],
+                },
+                requestNode({ requestId: 'C', name: 'C', method: 'GET' }),
+            ],
+        });
+        seed(workspace, suite, requests);
+
+        await runSuite({ workspaceFolder: workspace, suiteId: suite.id });
+
+        expect(executedUrls).toEqual(['http://example.test/a', 'http://example.test/c']);
+    });
+
+    it('aborts the run when the injected signal is aborted', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const requests = [
+            createRequest({ id: 'A', name: 'A', url: 'http://example.test/a' }),
+            createRequest({ id: 'B', name: 'B', url: 'http://example.test/b' }),
+        ];
+        const suite = createSuite({
+            nodes: [
+                requestNode({ requestId: 'A', name: 'A', method: 'GET' }),
+                requestNode({ requestId: 'B', name: 'B', method: 'GET' }),
+            ],
+        });
+        seed(workspace, suite, requests);
+
+        const controller = new AbortController();
+        let finishStatus: string | undefined;
+        const observer: ISuiteRunObserver = {
+            onRunFinish: (info) => { finishStatus = info.status; },
+        };
+
+        fakeHttp.execute = async (options: any) => {
+            executedUrls.push(options.url);
+            controller.abort();
+            return { status: 200, statusText: 'OK', headers: {}, body: '{}', time: 1, cookies: [] };
+        };
+
+        await runSuite({
+            workspaceFolder: workspace,
+            suiteId: suite.id,
+            abortSignal: controller.signal,
+            observer,
+        });
+
+        expect(executedUrls).toHaveLength(1);
+        expect(finishStatus).toBe('aborted');
+    });
+
+    it('uses an injected suite request resolver instead of the live collection', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const container = (createNodeContainer as any)(workspace);
+        const collectionRequest = createRequest({ id: 'A', name: 'Live A', url: 'http://live.test/a' });
+        const embeddedRequest = createRequest({ id: 'A', name: 'Embedded A', url: 'http://embedded.test/a' });
+
+        const suite = createSuite({
+            nodes: [requestNode({ requestId: 'A', name: 'Embedded A', method: 'GET' })],
+        });
+
+        const executor = new SuiteExecutor(container, undefined, {
+            resolveRequestEntry: () => ({
+                request: embeddedRequest,
+                collectionScripts: undefined,
+                collectionAuth: undefined,
+                folderScriptsChain: [],
+                folderAuthChain: [],
+                resolvedCollectionName: 'Embedded Collection',
+            }),
+        });
+
+        await executor.execute(suite, {}, 'suite');
+
+        expect(executedUrls).toEqual(['http://embedded.test/a']);
+        expect(collectionRequest.url).toBe('http://live.test/a');
+    });
+});

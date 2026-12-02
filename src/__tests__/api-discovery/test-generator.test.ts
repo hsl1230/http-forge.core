@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildStatusAssertionScript,
   generateFlowFromEndpoints,
   generateSuiteFromEndpoints,
   suiteIdFromName,
@@ -40,13 +41,17 @@ describe('test-generator (Phase 2a)', () => {
     expect(suite.derived_from).toEqual(['spring:GET:/health', 'spring:POST:/api/users']);
     expect(suite.nodes).toHaveLength(2);
 
-    const healthNode = suite.nodes[0] as { type: 'request'; postResponseScript?: string[] };
+    const healthNode = suite.nodes[0];
     expect(healthNode.type).toBe('request');
-    expect(healthNode.postResponseScript).toContain("pm.test('status is 200', function () {");
-    expect(healthNode.postResponseScript).toContain('  pm.expect(code).to.eq(200);');
+    expect(healthNode.name).toBe('GET /health');
+    const healthScript = buildStatusAssertionScript(endpoints[0]);
+    expect(healthScript).toContain("pm.test('status is 200', function () {");
+    expect(healthScript).toContain('  pm.expect(code).to.eq(200);');
 
-    const postNode = suite.nodes[1] as { postResponseScript?: string[] };
-    expect(postNode.postResponseScript).toContain('  pm.expect(code).to.eq(201);');
+    const postNode = suite.nodes[1];
+    expect(postNode.type).toBe('request');
+    expect(postNode.name).toBe('POST /api/users');
+    expect(buildStatusAssertionScript(endpoints[1])).toContain('  pm.expect(code).to.eq(201);');
 
     expect(derived).toEqual([
       { endpointId: 'spring:GET:/health', requestName: 'GET /health', method: 'GET', path: '/health' },
@@ -71,8 +76,10 @@ describe('test-generator (Phase 2a)', () => {
       assertBodySchema: true,
     });
 
-    const node = suite.nodes[0] as { postResponseScript?: string[] };
-    expect(node.postResponseScript).toContain("pm.test('response body is a JSON array', function () {");
+    expect(suite.nodes).toHaveLength(1);
+    const script = buildStatusAssertionScript(endpoints[0], true);
+    expect(script).toContain("pm.test('response body is a JSON array', function () {");
+    expect(script).toContain('  pm.expect(Array.isArray(pm.response.json())).to.eq(true);');
   });
 
   it('produces a deterministic suite id from a name', () => {

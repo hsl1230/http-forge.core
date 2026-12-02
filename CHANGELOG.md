@@ -5,13 +5,61 @@ All notable changes to @http-forge/core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 1.1.1 - 2026-11-28
+## 1.1.3 - 2026-12-02
+
+### Added
+
+- `pm.vault` type declarations and usage examples in `http-forge-globals.d.ts`.
 
 ### Fixed
 
+- `UrlBuilder` now distinguishes an optional trailing path parameter (`:folderId?`) from the query delimiter, so an empty optional segment is dropped instead of being left as a literal `:folderId`.
+
+## 1.1.2 - 2026-11-30
+
+### Added
+- Legacy suite node scripts (`preRequestScript`/`postResponseScript`) are migrated to adjacent `script` nodes on load/save, preserving condition gating.
+- `SuiteExecutor` observer now tracks skipped requests and reports actual executed counts in progress/finish events.
+
+### Changed
+- `runSuite` resolves suite requests through `TestSuiteStore`, so folder-based suites execute embedded request copies and request-level scripts.
+- Generated discovery, architect, and QA suites write status assertions to the request's own post-response script.
+- Workflow discovery emits producer request → capture `script` node → gate.
+- AGENTS template is v9 and documents the single request-level script layer.
+
+### Removed
+- `SuiteRequestNode.preRequestScript` / `postResponseScript` (migrated on load/save).
+
+### Fixed
+- `pm.setNextRequest(name)` / `pm.setNextRequest(null)` are honored across blocks, branches, and loops; unresolved targets stop the run.
+- Suite runs finalize with `aborted` or `error` status and still notify the observer.
+- Final run progress reconciles to the actually executed request count instead of the pre-run estimate.
+
+## 1.1.1 - 2026-11-28
+
+### Added
+
+- `SuiteExecutor` is exported with a run observer (`ISuiteRunObserver`: start, per-request result, progress, finish), injected abort signal, cookie jar, data rows, console-output callback, and loop-iteration guard.
+- `ISuiteRequestResolver` lets hosts resolve embedded suite requests (customized request copies, scripts, and auth chains) instead of only the live collection.
+- `pm.iterationData` is available in suite flow conditions and standalone script nodes.
+
+### Changed
+
+- `runSuite` resolves suite requests through `TestSuiteStore`, so folder-based suites execute their embedded request copies and request-level scripts.
+- Data-driven runs require `concurrency: 1` and merge each data row into local variables for that iteration.
+- API discovery/architect suites now write generated status assertions to the request's own post-response script; workflow discovery emits producer request → capture script → gate. The `.http-forge/AGENTS.md` template is v9 and documents the single request-level script layer.
+
+### Removed
+
+- `SuiteRequestNode.preRequestScript` / `postResponseScript` are removed. Per-request scripts live in the request's own `scripts/` (collection request or suite request copy); suite-level logic uses `script` nodes. Legacy node-level fields are migrated to adjacent `script` nodes on load/save.
+
+### Fixed
+
+- `pm.setNextRequest(name)` and `pm.setNextRequest(null)` are honored in suites that contain blocks, branches, or loops; unresolved targets stop the run with a warning.
+- Suite runs finalize with `aborted` or `error` status (and still notify the observer) instead of always reporting `completed`.
+
 - Suites persist and reload `collectionVersions` pins, so collection-version drift detection works and pins survive a save.
 - External → inline script switches now work for path-like refs (`setup.js`, `scripts/setup.js`); an explicit inline node is never auto-externalized.
-- Request-node `preRequestScript` mutations are applied to the resolved request before it is sent.
 - `run-summary.md` finds suite definitions stored under a suite folder, and stale cleanup only deletes a `suite.json` whose `id` matches the suite being saved.
 - External refs are normalized consistently in materialization and execution (`./` stripped, `.`/`..` segments dropped).
 

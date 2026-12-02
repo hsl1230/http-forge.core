@@ -14,7 +14,7 @@
  * normalized inputs below so CLI/MCP/CI all share the same implementation.
  */
 
-import type { TestSuite } from '../test-suite/interfaces';
+import type { SuiteFlowNode, TestSuite } from '../test-suite/interfaces';
 
 // ── Severity / report model ──────────────────────────────────────────────────
 
@@ -319,6 +319,19 @@ function severityRank(s: ReviewSeverity): number {
 }
 
 /**
+ * A request node's generated assertions may live in the immediately following
+ * post-response `script` node. Treat those as assertions for coverage purposes.
+ */
+function hasFollowingPostScriptAssertions(nodes: SuiteFlowNode[], index: number): boolean {
+  const next = nodes[index + 1];
+  if (!next || next.type !== 'script' || next.phase !== 'post') {
+    return false;
+  }
+  const source = Array.isArray(next.script) ? next.script.join('\n') : next.script ?? '';
+  return /pm\.test\s*\(|pm\.expect\s*\(/.test(source);
+}
+
+/**
  * Suite-side coverage annotation: any request node defined in the suite that
  * never ran (no matching run result) and has no assertions is a coverage gap.
  * This keeps the review honest about requests the run skipped entirely.
@@ -327,24 +340,22 @@ function annotateSuiteCoverage(suite: TestSuite, results: ReviewRequestResult[],
   const seen = new Set(
     results.map((r) => r.name.trim().toLowerCase()).filter(Boolean)
   );
-  for (const node of suite.nodes) {
+  for (let index = 0; index < suite.nodes.length; index++) {
+    const node = suite.nodes[index];
     if (node.type !== 'request') continue;
     const reqName = node.request?.name;
     if (!reqName) continue;
     const key = reqName.trim().toLowerCase();
     if (seen.has(key)) continue;
-    const scripts = node.postResponseScript ?? [];
-    const hasAssertions = scripts.some((s) => /pm\.test\s*\(|pm\.expect\s*\(/.test(s));
-    if (!hasAssertions) {
-      findings.push({
-        rule: 'missing-assertions',
-        severity: 'warn',
-        title: 'Suite request never ran',
-        message: `"${reqName}" is defined in the suite but did not execute in this run and has no assertions.`,
-        requestName: reqName,
-        suggestion: 'Enable the request in the suite, or add assertions and confirm it executes.',
-      });
-    }
+    if (hasFollowingPostScriptAssertions(suite.nodes, index)) continue;
+    findings.push({
+      rule: 'missing-assertions',
+      severity: 'warn',
+      title: 'Suite request never ran',
+      message: `"${reqName}" is defined in the suite but did not execute in this run and has no assertions.`,
+      requestName: reqName,
+      suggestion: 'Enable the request in the suite, or add assertions and confirm it executes.',
+    });
   }
 }
 

@@ -16,7 +16,8 @@
     "**/*.d.ts"
   ],
   "exclude": [
-    "lib/**",
+    "lib/node_modules/**",
+    "lib/schemas/**",
     "node_modules/**"
   ]
 }

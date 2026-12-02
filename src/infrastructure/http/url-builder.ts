@@ -12,6 +12,34 @@
 const URL_WITH_ORIGIN_PATTERN = /^((?:https?|wss?):\/\/)([^\/]*)(\/.*)?$/;
 
 /**
+ * Distinguish an optional path-parameter marker (`:folderId?`) from the query
+ * delimiter. A `?` immediately after a path parameter is only the query start
+ * when it is followed by query-like content (e.g. `:room?token=abc`).
+ */
+function isOptionalPathParamMarker(url: string, index: number): boolean {
+    const before = url.slice(0, index);
+    if (!/:[A-Za-z0-9_]+(?:\([^)]*\))?$/.test(before)) {
+        return false;
+    }
+
+    const after = url.slice(index + 1);
+    return after === '' || after.startsWith('/') || after.startsWith('?') || after.startsWith(':');
+}
+
+function findQueryStart(url: string): number {
+    for (let index = 0; index < url.length; index++) {
+        if (url[index] !== '?') {
+            continue;
+        }
+        if (isOptionalPathParamMarker(url, index)) {
+            continue;
+        }
+        return index;
+    }
+    return -1;
+}
+
+/**
  * URL Builder interface
  */
 export interface IUrlBuilder {
@@ -79,7 +107,7 @@ export class UrlBuilder implements IUrlBuilder {
         let query = '';
 
         // Extract query string first (everything after ?)
-        const queryIndex = url.indexOf('?');
+        const queryIndex = findQueryStart(url);
         if (queryIndex !== -1) {
             query = url.substring(queryIndex);
             path = url.substring(0, queryIndex);
@@ -130,7 +158,7 @@ export class UrlBuilder implements IUrlBuilder {
     extractPathParams(urlPattern: string): string[] {
         let path = urlPattern;
 
-        const queryIndex = path.indexOf('?');
+        const queryIndex = findQueryStart(path);
         if (queryIndex !== -1) {
             path = path.substring(0, queryIndex);
         }

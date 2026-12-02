@@ -33,9 +33,13 @@ describe('workflow discovery (Phase 2a L3)', () => {
     expect(auth!.confidence).toBe('high');
     expect(auth!.variableName).toBe('authToken');
 
-    // Flow nodes: producer request + if gate with dependents inside then.
+    // Flow nodes: producer request + token capture script + if gate.
     expect(auth!.nodes[0].type).toBe('request');
-    const ifNode = auth!.nodes[1] as { type: 'if'; if: string; then: unknown[] };
+    expect(auth!.nodes[1].type).toBe('script');
+    const capture = auth!.nodes[1] as { type: 'script'; phase?: string; script?: string };
+    expect(capture.phase).toBe('post');
+    expect(capture.script).toContain("pm.variables.set('authToken', token);");
+    const ifNode = auth!.nodes[2] as { type: 'if'; if: string; then: unknown[] };
     expect(ifNode.type).toBe('if');
     expect(ifNode.if).toContain('authToken');
     expect(ifNode.then).toHaveLength(1);
@@ -59,7 +63,7 @@ describe('workflow discovery (Phase 2a L3)', () => {
     expect(crud!.dependents.map((d) => d.endpointId).sort()).toEqual(['c2', 'c3', 'c4']);
     expect(crud!.variableName).toBe('usersId');
 
-    const ifNode = crud!.nodes[1] as { type: 'if'; if: string; then: unknown[] };
+    const ifNode = crud!.nodes[2] as { type: 'if'; if: string; then: unknown[] };
     expect(ifNode.if).toContain('usersId');
     expect(ifNode.then).toHaveLength(3);
   });

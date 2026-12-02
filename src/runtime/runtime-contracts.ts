@@ -11,6 +11,9 @@
  */
 
 import type { ResolutionInfo } from './ref-resolver';
+import type { ConsoleOutputCallback } from '../infrastructure/execution/collection-request-executor-interfaces';
+import type { ICookieJar } from '../infrastructure/script/interfaces';
+import type { ISuiteRunObserver } from './suite-run-observer';
 
 // ============================================================
 // Embeddable MCP Runtime
@@ -229,6 +232,24 @@ export interface RunSuiteOptions {
    * Each iteration runs the full request sequence in order. Max: 50.
    */
   concurrency?: number;
+
+  /** Abort the run (Stop button / caller cancellation). */
+  abortSignal?: AbortSignal;
+
+  /** Cookie jar to use for the run (default: a per-run in-memory jar). */
+  cookieJar?: ICookieJar;
+
+  /** Data-file rows; iteration N receives row `(N - 1) % rows.length`. */
+  dataRows?: Record<string, unknown>[];
+
+  /** Stream script console output to the host. */
+  onConsoleOutput?: ConsoleOutputCallback;
+
+  /** Live run events for interactive hosts. */
+  observer?: ISuiteRunObserver;
+
+  /** Guard for loop nodes (default: 100, clamped to 1–10,000). */
+  maxNodeLoopIterations?: number;
 }
 
 export interface RunSuitesOptions extends Omit<RunSuiteOptions, 'suiteId'> {

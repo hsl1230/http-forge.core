@@ -17,10 +17,11 @@ import { extractJsonFromLlm, withAiRetry } from '../ai/ai-utils';
 import { gatherWorkspaceKnowledge } from '../ai/ai-context';
 import type { IOpenApiExporter, IOpenApiImporter } from '../openapi/interfaces';
 import type { OpenApiExportOptions } from '../openapi/openapi-utils';
+import type { CollectionRequestItem, ICollectionService } from '../../types/collection';
 import { collectionToEndpoints } from './collection-to-endpoints';
 import { buildArchitectPrompt } from './architect-prompt';
 import type { DiscoveredApi } from '../api-discovery/types';
-import { generateFlowFromEndpoints, generateSuiteFromEndpoints } from '../api-discovery/test-generator';
+import { buildStatusAssertionScript, generateFlowFromEndpoints, generateSuiteFromEndpoints } from '../api-discovery/test-generator';
 import { discoverWorkflows, WorkflowChain } from '../api-discovery/workflow-discovery';
 import type { TestSuite } from '../test-suite/interfaces';
 
@@ -94,7 +95,8 @@ export class ApiArchitectService {
   constructor(
     private importer: IOpenApiImporter,
     private exporter: IOpenApiExporter,
-    private aiProvider: IAiProvider
+    private aiProvider: IAiProvider,
+    private collectionService?: ICollectionService,
   ) {}
 
   /**
@@ -120,7 +122,18 @@ export class ApiArchitectService {
 
     const endpoints = collectionToEndpoints(imported.collection);
 
-    // Suite: one request node per endpoint, asserting the designed status code.
+    // Generated status assertions live on the request's own post-response
+    // script so they run with the request result (not as inert suite metadata).
+    if (this.collectionService) {
+      for (const ep of endpoints) {
+        const updates: Partial<CollectionRequestItem> = {
+          scripts: { postResponse: buildStatusAssertionScript(ep, options.assertBodySchema === true) },
+        };
+        await this.collectionService.updateRequest(imported.collection.id, ep.id, updates);
+      }
+    }
+
+    // Suite: one request node per endpoint; assertions live on the requests.
     const generated = generateSuiteFromEndpoints(endpoints, {
       collectionId: imported.collection.id,
       collectionName: imported.collection.name,

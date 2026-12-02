@@ -71,6 +71,11 @@ export {
     createMcpRuntime, runCollection, runFolder, runRequest, runSuite, runSuites
 } from './runtime/runtime-contracts';
 export type { McpRuntimeHandle, McpRuntimeOptions, RunCollectionOptions, RunRequestOptions, RunSuiteOptions, RunSuitesOptions } from './runtime/runtime-contracts';
+export { SuiteExecutor } from './runtime/suite-executor';
+export type { ISuiteRequestResolver, ResolvedSuiteRequest } from './runtime/suite-executor';
+export type {
+    ISuiteRunObserver, SuiteRequestResultInfo, SuiteRunDurationStats, SuiteRunFinishInfo, SuiteRunProgress, SuiteRunStartInfo
+} from './runtime/suite-run-observer';
 
 // ============================================================
 // Runtime - Node.js Bootstrap and Adapters
@@ -347,6 +352,7 @@ export { loadHybridSeedEndpoints } from './infrastructure/api-discovery/seed-loa
 export { collectSourceFiles } from './infrastructure/api-discovery/source-files';
 export { SpringDiscoveryProvider } from './infrastructure/api-discovery/spring/spring-discovery-provider';
 export {
+    buildStatusAssertionScript,
     generateFlowFromEndpoints, generateSuiteFromEndpoints,
     suiteIdFromName
 } from './infrastructure/api-discovery/test-generator';
