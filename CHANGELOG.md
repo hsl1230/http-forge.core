@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## 1.1.3 - 2026-12-02
 
+### Added
+
+- `pm.vault` type declarations and usage examples in `http-forge-globals.d.ts`.
+
 ### Fixed
 
 - `UrlBuilder` now distinguishes an optional trailing path parameter (`:folderId?`) from the query delimiter, so an empty optional segment is dropped instead of being left as a literal `:folderId`.
