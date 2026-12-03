@@ -17,7 +17,7 @@
  */
 
 import type { ServiceContainer } from '../di/service-container';
-import { materializeExternalContent, resolveSuiteDirectory } from '../infrastructure/test-suite/external-content';
+import { buildCompositeSuiteId, materializeExternalContent, resolveSuiteDirectory } from '../infrastructure/test-suite/external-content';
 import { InMemoryCookieJar } from '../infrastructure/cookie/in-memory-cookie-jar';
 import { CollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor';
 import { JUnitReportGenerator } from '../infrastructure/test-suite/junit-report-generator';
@@ -401,7 +401,7 @@ export async function runSuites(options: RunSuitesOptions): Promise<unknown> {
 
     // Build composite suite: one block node per suite
     const compositeSuite: TestSuite = {
-        id: `composite-${Date.now()}`,
+        id: buildCompositeSuiteId(suites.map((suite) => suite.id)),
         name: options.name ?? suites.map(s => s.name).join(' + '),
         nodes: suites.map(suite => ({
             type: 'block' as const,

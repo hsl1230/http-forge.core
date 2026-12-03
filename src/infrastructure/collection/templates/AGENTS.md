@@ -15,6 +15,7 @@ This folder is the **HTTP Forge workspace root**. Do not create a nested `.http-
 - [Workflow](#workflow-design--discover--generate--edit--run--report--fix)
 - [Folder Structure](#folder-structure)
 - [Business Knowledge](#business-knowledge-httpforgeknowledge) / [Same-Workspace Code and Docs](#same-workspace-code-and-docs--read-before-generating)
+- [AI Skills](#ai-skills-httpforgeskills) / [Workspace AI Context](#workspace-ai-context-llmstxt)
 - [JSON Schemas](#json-schemas)
 - [Authoring by Direct File Editing](#authoring-by-direct-file-editing)
 - [Test Generation Best Practices](#test-generation-best-practices)
@@ -121,6 +122,15 @@ assets/
         suite.json           (nested test suite)
 ```
 
+### Workspace AI files
+```
+.http-forge/
+  AGENTS.md                 — root AI guide (this file)
+  skills/*.md               — reusable AI skill prompts
+  knowledge/**/*.md         — business context for AI
+llms.txt (workspace root)   — concise AI context entry point
+```
+
 ### Test suite storage
 - Suites persist as `{suite-id}/suite.json`; a directory containing `suite.json`
   is a suite, not a folder.
@@ -158,6 +168,14 @@ Test suites can be organized into nested folders under `assets/suites/`. Each su
 - Empty folders are preserved on disk (not auto-deleted)
 
 Folders are derived from the directory structure on disk. External changes (terminal, file explorer) are reflected automatically via recursive file watching.
+
+## AI Skills (`.http-forge/skills/`)
+
+Default skill prompts are installed under `.http-forge/skills/` (refreshed by `http-forge ensure-workspace --apply`). Read the relevant skill before acting: `create-collection`, `create-test-suite`, `generate-tests`, `diagnose-failure`, `maintain-test-suite`, `safe-suite-regeneration`, etc.
+
+## Workspace AI Context (`llms.txt`)
+
+`llms.txt` at the workspace root is a concise AI context entry point generated from the template. It names this guide, the script API types, and key concepts; keep it in sync when workspace conventions change.
 
 ## Business Knowledge (`.http-forge/knowledge/`)
 
