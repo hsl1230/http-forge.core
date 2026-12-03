@@ -19,7 +19,7 @@ import * as path from 'path';
 import { DEFAULT_CONFIG } from '../config/default-config';
 
 /** Current template version. Bump when `buildAgentsMdContent()` changes. */
-export const AGENTS_MD_VERSION = 9;
+export const AGENTS_MD_VERSION = 10;
 
 export const AGENTS_MD_FILENAME = 'AGENTS.md';
 export const AGENTS_MD_BACKUP_FILENAME = 'AGENTS.md.bak';
@@ -102,7 +102,7 @@ export interface AgentsMdRefreshResult {
 export function refreshAgentsMd(forgeDir: string): AgentsMdRefreshResult {
     const guidePath = getAgentsMdPath(forgeDir);
     fs.mkdirSync(forgeDir, { recursive: true });
-    ensureForgeWorkspaceFiles(forgeDir);
+    ensureForgeWorkspaceFiles(forgeDir, { overwriteSupportFiles: true });
     const fresh = buildAgentsMdContent();
     if (!fs.existsSync(guidePath)) {
         fs.writeFileSync(guidePath, fresh, 'utf-8');
@@ -152,12 +152,17 @@ export function ensureAgentsMdFile(forgeDir: string): boolean {
  * Ensure the supporting files that make a `.http-forge` workspace usable from
  * VS Code are present. This is write-once: existing files are never overwritten.
  */
-export function ensureForgeWorkspaceFiles(forgeDir: string): void {
+export function ensureForgeWorkspaceFiles(
+    forgeDir: string,
+    options?: { overwriteSupportFiles?: boolean }
+): void {
     if (path.basename(forgeDir) !== '.http-forge') {
         return;
     }
 
     fs.mkdirSync(forgeDir, { recursive: true });
+
+    const overwriteSupportFiles = options?.overwriteSupportFiles === true;
 
     const assetsDir = path.join(forgeDir, 'assets');
     const libDir = path.join(assetsDir, 'lib');
@@ -197,7 +202,11 @@ export function ensureForgeWorkspaceFiles(forgeDir: string): void {
     const llmsContent = llmsTemplate
         ? llmsTemplate.replace('{{PROJECT_NAME}}', projectName)
         : `# ${projectName}\\n\\n> HTTP testing workspace powered by HTTP Forge.\\n`;
-    writeFileIfMissing(path.join(workspaceRoot, 'llms.txt'), llmsContent);
+    const llmsPath = path.join(workspaceRoot, 'llms.txt');
+    if (overwriteSupportFiles || !fs.existsSync(llmsPath)) {
+        fs.mkdirSync(path.dirname(llmsPath), { recursive: true });
+        fs.writeFileSync(llmsPath, llmsContent, 'utf-8');
+    }
 
     const configPath = path.join(forgeDir, 'http-forge.config.json');
     if (!fs.existsSync(configPath)) {
@@ -217,10 +226,16 @@ export function ensureForgeWorkspaceFiles(forgeDir: string): void {
         fs.writeFileSync(configPath, JSON.stringify(defaultConfig, null, 2) + '\n', 'utf-8');
     }
 
-    writeFileIfMissing(path.join(assetsDir, 'http-forge-globals.d.ts'), readTemplateFile('http-forge-globals.d.ts', 'declare const pm: any;\ndeclare const ctx: any;\ndeclare const hf: any;\n'));
-    writeFileIfMissing(path.join(assetsDir, 'jsconfig.json'), readTemplateFile('jsconfig.json', JSON.stringify({ compilerOptions: { target: 'ES2020', module: 'commonjs', allowJs: true, checkJs: false, types: ['node'], typeRoots: ['./lib/node_modules/@types'] }, include: ['**/*.js', '**/*.d.ts'], exclude: ['lib/node_modules/**', 'lib/schemas/**', 'node_modules/**'] }, null, 2) + '\n'));
-    // Migrate stale jsconfig that excluded all of lib/** (broke IntelliSense for shared modules like suite-driver.js).
+    const globalsPath = path.join(assetsDir, 'http-forge-globals.d.ts');
+    const globalsContent = readTemplateFile('http-forge-globals.d.ts', 'declare const pm: any;\ndeclare const ctx: any;\ndeclare const hf: any;\n');
+    if (overwriteSupportFiles || !fs.existsSync(globalsPath)) {
+        fs.mkdirSync(path.dirname(globalsPath), { recursive: true });
+        fs.writeFileSync(globalsPath, globalsContent, 'utf-8');
+    }
     const jsconfigPath = path.join(assetsDir, 'jsconfig.json');
+    const jsconfigTemplate = readTemplateFile('jsconfig.json', JSON.stringify({ compilerOptions: { target: 'ES2020', module: 'commonjs', allowJs: true, checkJs: false, types: ['node'], typeRoots: ['./lib/node_modules/@types'] }, include: ['**/*.js', '**/*.d.ts'], exclude: ['lib/node_modules/**', 'lib/schemas/**', 'node_modules/**'] }, null, 2) + '\n');
+    mergeJsonFile(jsconfigPath, 'jsconfig.json', JSON.parse(jsconfigTemplate));
+    // Migrate stale jsconfig that excluded all of lib/** (broke IntelliSense for shared modules like suite-driver.js).
     if (fs.existsSync(jsconfigPath)) {
         try {
             const jsconfigContent = fs.readFileSync(jsconfigPath, 'utf-8');
@@ -231,8 +246,57 @@ export function ensureForgeWorkspaceFiles(forgeDir: string): void {
             // Ignore migration errors.
         }
     }
-    writeFileIfMissing(path.join(libDir, 'package.json'), readTemplateFile('lib-package.json', JSON.stringify({ name: 'lib', version: '1.0.0', main: 'index.js', scripts: { test: 'node --test' }, author: '', license: 'ISC', description: '', dependencies: { yaml: '^2.8.2', lodash: '^4.17.21', moment: '^2.30.1', 'crypto-js': '^4.2.0', xml2js: '^0.6.2', tv4: '^1.3.0', ajv: '^8.17.1', cheerio: '^1.1.2' }, devDependencies: { '@types/node': '^20.0.0', '@types/lodash': '^4.17.0', '@types/moment': '^2.13.0' } }, null, 2) + '\n'));
+    const libPackagePath = path.join(libDir, 'package.json');
+    const libPackageTemplate = readTemplateFile('lib-package.json', JSON.stringify({ name: 'lib', version: '1.0.0', main: 'index.js', scripts: { test: 'node --test' }, author: '', license: 'ISC', description: '', dependencies: { yaml: '^2.8.2', lodash: '^4.17.21', moment: '^2.30.1', 'crypto-js': '^4.2.0', xml2js: '^0.6.2', tv4: '^1.3.0', ajv: '^8.17.1', cheerio: '^1.1.2' }, devDependencies: { '@types/node': '^20.0.0', '@types/lodash': '^4.17.0', '@types/moment': '^2.13.0' } }, null, 2) + '\n');
+    mergeJsonFile(libPackagePath, 'lib-package.json', JSON.parse(libPackageTemplate));
 }
+
+
+function mergeJsonValues(target: unknown, template: unknown): unknown {
+    if (Array.isArray(template)) {
+        if (!Array.isArray(target)) return [...template];
+        const seen = new Set(target.map((x) => JSON.stringify(x)));
+        return target.concat(template.filter((x) => !seen.has(JSON.stringify(x))));
+    }
+    if (template && typeof template === 'object') {
+        if (!target || typeof target !== 'object' || Array.isArray(target)) return { ...(template as Record<string, unknown>) };
+        const out: Record<string, unknown> = { ...(target as Record<string, unknown>) };
+        for (const key of Object.keys(template as Record<string, unknown>)) {
+            if (!(key in out)) out[key] = (template as Record<string, unknown>)[key];
+            else out[key] = mergeJsonValues(out[key], (template as Record<string, unknown>)[key]);
+        }
+        return out;
+    }
+    return target === undefined ? template : target;
+}
+
+
+function mergeJsonFile(filePath: string, templateFileName: string, fallback: unknown): void {
+    let templateValue: unknown = fallback;
+    try {
+        templateValue = JSON.parse(readTemplateFile(templateFileName, JSON.stringify(fallback)));
+    } catch {
+        templateValue = fallback;
+    }
+
+    if (!fs.existsSync(filePath)) {
+        fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        fs.writeFileSync(filePath, JSON.stringify(templateValue, null, 2) + '\n', 'utf-8');
+        return;
+    }
+
+    let targetValue: unknown;
+    try {
+        targetValue = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    } catch {
+        return;
+    }
+
+    const merged = mergeJsonValues(targetValue, templateValue);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(merged, null, 2) + '\n', 'utf-8');
+}
+
 
 function readTemplateFile(fileName: string, fallback: string): string {
     try {
