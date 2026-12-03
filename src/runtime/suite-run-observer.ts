@@ -46,6 +46,7 @@ export interface SuiteRunProgress {
   total: number;
   passed: number;
   failed: number;
+  warned: number;
   skipped: number;
 }
 
@@ -57,6 +58,7 @@ export interface SuiteRunFinishInfo {
     total: number;
     passed: number;
     failed: number;
+    warned: number;
     skipped: number;
     allPassed: boolean;
     durationMs?: SuiteRunDurationStats;

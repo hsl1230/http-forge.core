@@ -150,6 +150,8 @@ interface HttpForgeTestFn {
     (name: string, fn: () => void | Promise<void>): void;
     skip(name: string, fn?: () => void | Promise<void>): void;
     fail(name?: string): void;
+    /** Record a warning; thrown/rejected callback errors become warning details. */
+    warn(name: string, fn?: () => void | Promise<void>): void;
     index(): number;
 }
 

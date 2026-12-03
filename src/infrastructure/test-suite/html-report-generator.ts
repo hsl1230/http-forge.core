@@ -16,6 +16,7 @@
 
 import * as fsp from 'fs/promises';
 import * as path from 'path';
+import { getAssertionStatus, isWarnedSummary } from './assertion-status';
 import {
   FullResultDetails,
   HTTP_METHOD_REVERSE,
@@ -176,7 +177,8 @@ const CLIENT_RENDER_SCRIPT = `
   function cookies(cs){ if(!cs||!cs.length){ return '<span class="dim">—</span>'; } var rows=''; for(var i=0;i<cs.length;i++){ var c=cs[i]; rows += '<tr><td class="kv-key">'+esc(c.name||'(unnamed)')+'</td><td class="kv-val">'+esc(c.value||'')+'</td></tr>'; } return '<table class="kv-table">'+rows+'</table>'; }
   function body(b){ if(b===null||b===undefined||b===''){ return '<span class="dim">— empty —</span>'; } return '<pre class="code">'+esc(pretty(b))+'</pre>'; }
   function omitted(){ return '<span class="dim">— body omitted; open the full result file on disk to see it —</span>'; }
-  function asserts(d){ if(!d.assertions||!d.assertions.length){ return '<span class="dim">No assertions</span>'; } var out=''; for(var i=0;i<d.assertions.length;i++){ var a=d.assertions[i]; if(a.skipped){ out += '<li class="skip"><span class="assert-icon">⊘</span><span class="assert-skip-name">'+esc(a.name)+'</span><span class="assert-msg"> — skipped</span></li>'; } else { out += '<li class="'+(a.passed?'pass':'fail')+'"><span class="assert-icon">'+(a.passed?'✓':'✗')+'</span>'+esc(a.name)+(a.message?'<span class="assert-msg"> — '+esc(a.message)+'</span>':'')+'</li>'; } } return '<ul class="assert-list">'+out+'</ul>'; }
+  function assertionStatus(a){ return a.status || (a.skipped ? 'skipped' : (a.passed ? 'passed' : 'failed')); }
+  function asserts(d){ if(!d.assertions||!d.assertions.length){ return '<span class="dim">No assertions</span>'; } var out=''; for(var i=0;i<d.assertions.length;i++){ var a=d.assertions[i]; var st=assertionStatus(a); if(st==='skipped'){ out += '<li class="skip"><span class="assert-icon">⊘</span><span class="assert-skip-name">'+esc(a.name)+'</span><span class="assert-msg"> — skipped</span></li>'; } else if(st==='warned'){ out += '<li class="warn"><span class="assert-icon">⚠</span>'+esc(a.name)+(a.message?'<span class="assert-msg"> — '+esc(a.message)+'</span>':'')+'</li>'; } else { out += '<li class="'+(st==='passed'?'pass':'fail')+'"><span class="assert-icon">'+(st==='passed'?'✓':'✗')+'</span>'+esc(a.name)+(a.message?'<span class="assert-msg"> — '+esc(a.message)+'</span>':'')+'</li>'; } } return '<ul class="assert-list">'+out+'</ul>'; }
   function build(key){
     var e = DATA[key]; if(!e){ return '<span class="dim">— detail unavailable —</span>'; }
     var d = e.d || {}; var embed = !!e.embed; var method = e.method || 'GET';
@@ -189,7 +191,7 @@ const CLIENT_RENDER_SCRIPT = `
     var reqMeta = meta({ method: req.method, url: req.url, query: req.query, params: req.params, bodyType: rbType, bodyFormat: rb && rb.format });
     var respMeta = meta({ status: d.status, statusText: d.statusText, durationMs: d.duration, responseTimeMs: resp.time, responseSizeBytes: resp.size });
     var execMeta = meta({ timestamp: d.timestamp ? new Date(d.timestamp).toISOString() : undefined, nextRequest: d.nextRequest, visualizerTemplate: d.visualizerData && d.visualizerData.template, visualizerData: d.visualizerData && d.visualizerData.data });
-    var counts = '<span class="assert-counts"><span class="pass">'+(e.ap||0)+' passed</span>'+((e.af||0)>0?'<span class="fail"> · '+e.af+' failed</span>':'')+((e.as||0)>0?'<span class="skip-badge"> · '+e.as+' skipped</span>':'')+'</span>';
+    var counts = '<span class="assert-counts"><span class="pass">'+(e.ap||0)+' passed</span>'+((e.aw||0)>0?'<span class="warn-badge"> · '+e.aw+' warned</span>':'')+((e.af||0)>0?'<span class="fail"> · '+e.af+' failed</span>':'')+((e.as||0)>0?'<span class="skip-badge"> · '+e.as+' skipped</span>':'')+'</span>';
     var assertSec = '<div class="detail-section"><div class="pane-section-title">Assertions '+counts+'</div>'+asserts(d)+'</div>';
     var reqCol = '<div class="pane-section"><div class="pane-section-title">Overview</div>'+reqMeta+'</div><div class="pane-section"><div class="pane-section-title">Headers</div>'+kv(req.headers)+'</div>'+(hasReq?'<div class="pane-section"><div class="pane-section-title">Body</div>'+reqBody+'</div>':'');
     var respCol = '<div class="pane-section"><div class="pane-section-title">Overview</div>'+respMeta+'</div><div class="pane-section"><div class="pane-section-title">Headers</div>'+kv(resp.headers)+'</div><div class="pane-section"><div class="pane-section-title">Cookies</div>'+cookies(resp.cookies)+'</div><div class="pane-section"><div class="pane-section-title">Body</div>'+respBody+'</div>';
@@ -471,24 +473,27 @@ export class HtmlReportGenerator {
         const totalAssertionsPassed = summaries.reduce((a, s) => a + (s.ap ?? 0), 0);
         const totalAssertionsFailed = summaries.reduce((a, s) => a + (s.af ?? 0), 0);
         const totalAssertionsSkipped = summaries.reduce((a, s) => a + (s.as ?? 0), 0);
-        const totalAssertions = totalAssertionsPassed + totalAssertionsFailed + totalAssertionsSkipped;
+        const totalAssertionsWarned = summaries.reduce((a, s) => a + (s.aw ?? 0), 0);
+        const totalAssertions = totalAssertionsPassed + totalAssertionsFailed + totalAssertionsSkipped + totalAssertionsWarned;
+        const totalRequestsWarned = m.stats.warned ?? summaries.filter(isWarnedSummary).length;
 
         // ── Assertion-level stats grouped by request name + folder path ──
         // Build a map: requestId → { name, fp, gp, gt, cn, totalAP, totalAF, durations[] }
         const assertionStatsByReqId = new Map<string, {
             name: string; fp?: string; gp?: string; gt?: 'folder' | 'block'; cn?: string;
-            ap: number; af: number; durations: number[];
+            ap: number; af: number; aw: number; durations: number[];
         }>();
         for (const s of summaries) {
             const existing = assertionStatsByReqId.get(s.r);
             if (existing) {
                 existing.ap += (s.ap ?? 0);
                 existing.af += (s.af ?? 0);
+                existing.aw += (s.aw ?? 0);
                 existing.durations.push(s.d);
             } else {
                 assertionStatsByReqId.set(s.r, {
                     name: s.n, fp: s.fp, gp: s.gp, gt: s.gt, cn: s.cn,
-                    ap: s.ap ?? 0, af: s.af ?? 0, durations: [s.d]
+                    ap: s.ap ?? 0, af: s.af ?? 0, aw: s.aw ?? 0, durations: [s.d]
                 });
             }
         }
@@ -508,20 +513,21 @@ export class HtmlReportGenerator {
         const statsRowFor = (s: ResultSummary): string => {
             const rs = assertionStatsByReqId.get(s.r);
             if (!rs) return '';
-            const totalA = rs.ap + rs.af;
-            const pr = passRate(rs.ap, totalA);
+            const totalA = rs.ap + rs.af + rs.aw;
+            const pr = passRate(rs.ap + rs.aw, totalA);
             const avgD = rs.durations.length
                 ? Math.round(rs.durations.reduce((a, b) => a + b, 0) / rs.durations.length)
                 : 0;
-            const warn = rs.af > 0 ? ' class="row-fail"' : '';
+            const rowCls = rs.af > 0 ? ' class="row-fail"' : (rs.aw > 0 ? ' class="row-warn"' : '');
             const method = HTTP_METHOD_REVERSE[s.m] ?? 'GET';
             return `
-          <tr${warn}>
+          <tr${rowCls}>
             <td><span class="method method-${method.toLowerCase()}">${method}</span></td>
             <td>${escapeHtml(rs.name)}</td>
             <td>${totalA || '<span class="dim">—</span>'}</td>
             <td class="pass">${rs.ap}</td>
             <td class="${rs.af > 0 ? 'fail' : ''}">${rs.af}</td>
+            <td class="${rs.aw > 0 ? 'warn' : ''}">${rs.aw}</td>
             <td>${fmtMs(avgD)}</td>
             <td class="${rs.af > 0 ? 'fail' : 'pass'}">${pr}</td>
           </tr>`;
@@ -533,8 +539,9 @@ export class HtmlReportGenerator {
         const timelineRowFor = (s: ResultSummary) => {
             const method = HTTP_METHOD_REVERSE[s.m] ?? 'GET';
             const w = Math.max(2, Math.round((s.d / maxDur) * 100));
-            const cls = s.p ? 'bar-pass' : 'bar-fail';
-            const rowCls = s.p ? '' : ' class="row-fail"';
+            const warned = isWarnedSummary(s);
+            const cls = !s.p ? 'bar-fail' : (warned ? 'bar-warn' : 'bar-pass');
+            const rowCls = !s.p ? ' class="row-fail"' : (warned ? ' class="row-warn"' : '');
             const anchor = `req-${s.i}-${s.it}`;
             return `
           <tr${rowCls}>
@@ -545,7 +552,7 @@ export class HtmlReportGenerator {
             <td class="${statusClass(s.s)}">${s.s}</td>
             <td>${fmtMs(s.d)}</td>
             <td><div class="bar-wrap"><div class="${cls}" style="width:${w}%"></div></div></td>
-            <td class="${s.p ? 'pass' : 'fail'}">${s.p ? '✓' : '✗'}</td>
+            <td class="${!s.p ? 'fail' : (warned ? 'warn' : 'pass')}">${!s.p ? '✗' : (warned ? '⚠' : '✓')}</td>
           </tr>`;
         };
         const timelineRows = this.renderGroupedTimeline(summaries, m, timelineRowFor);
@@ -557,13 +564,15 @@ export class HtmlReportGenerator {
             const method = HTTP_METHOD_REVERSE[s.m] ?? 'GET';
             const anchor = `req-${s.i}-${s.it}`;
             const passed = s.p;
-            const borderColor = passed ? '#1f6feb40' : '#f8514940';
+            const warned = isWarnedSummary(s);
+            const borderColor = !passed ? '#f8514940' : (warned ? '#d2992240' : '#1f6feb40');
 
-            // Assertions list (pass / fail / skipped)
+            // Assertions list (pass / fail / warned / skipped)
             const assertions = d?.assertions?.length
                 ? `<ul class="assert-list">${
                     d.assertions.map(a => {
-                        if (a.skipped) {
+                        const status = getAssertionStatus(a);
+                        if (status === 'skipped') {
                             return `
                     <li class="skip">
                       <span class="assert-icon">⊘</span>
@@ -571,9 +580,17 @@ export class HtmlReportGenerator {
                       <span class="assert-msg"> — skipped</span>
                     </li>`;
                         }
+                        if (status === 'warned') {
+                            return `
+                    <li class="warn">
+                      <span class="assert-icon">⚠</span>
+                      ${escapeHtml(a.name)}
+                      ${a.message ? `<span class="assert-msg"> — ${escapeHtml(a.message)}</span>` : ''}
+                    </li>`;
+                        }
                         return `
-                    <li class="${a.passed ? 'pass' : 'fail'}">
-                      <span class="assert-icon">${a.passed ? '✓' : '✗'}</span>
+                    <li class="${status === 'passed' ? 'pass' : 'fail'}">
+                      <span class="assert-icon">${status === 'passed' ? '✓' : '✗'}</span>
                       ${escapeHtml(a.name)}
                       ${a.message ? `<span class="assert-msg"> — ${escapeHtml(a.message)}</span>` : ''}
                     </li>`;
@@ -629,6 +646,7 @@ export class HtmlReportGenerator {
               <div class="pane-section-title">Assertions
                 <span class="assert-counts">
                   <span class="pass">${s.ap} passed</span>
+                  ${(s.aw ?? 0) > 0 ? `<span class="warn-badge"> · ${s.aw} warned</span>` : ''}
                   ${s.af > 0 ? `<span class="fail"> · ${s.af} failed</span>` : ''}
                   ${(s.as ?? 0) > 0 ? `<span class="skip-badge"> · ${s.as} skipped</span>` : ''}
                 </span>
@@ -673,12 +691,12 @@ export class HtmlReportGenerator {
 
             // Store the heavy detail once as data; the browser builds it on expand.
             detailData[`${s.i}-${s.it}`] = {
-                d: d ?? null, method, s: s.s, ap: s.ap, af: s.af, as: s.as ?? 0, embed: embedBodies
+                d: d ?? null, method, s: s.s, ap: s.ap, af: s.af, aw: s.aw ?? 0, as: s.as ?? 0, embed: embedBodies
             };
             const searchText = escapeHtml(`${s.n} ${d?.url ?? ''}`.toLowerCase());
 
             return `
-        <details class="req-detail ${passed ? 'req-pass' : 'req-fail'}" id="${anchor}" data-key="${s.i}-${s.it}" data-search="${searchText}" style="--border:${borderColor}">
+        <details class="req-detail ${passed ? 'req-pass' : 'req-fail'}${warned ? ' req-warn' : ''}" id="${anchor}" data-key="${s.i}-${s.it}" data-search="${searchText}" style="--border:${borderColor}">
           <summary class="req-summary">
             <span class="toggle-icon">▶</span>
             <span class="req-index dim">#${s.i}</span>
@@ -687,7 +705,7 @@ export class HtmlReportGenerator {
             ${statusBadge}
             ${durationBadge}
             ${iterBadge}
-            <span class="req-outcome ${passed ? 'pass' : 'fail'}">${passed ? '✓' : '✗'}</span>
+            <span class="req-outcome ${!passed ? 'fail' : (warned ? 'warn' : 'pass')}">${!passed ? '✗' : (warned ? '⚠' : '✓')}</span>
           </summary>
           <div class="req-body" data-lazy="1"></div>
         </details>`;
@@ -826,8 +844,8 @@ export class HtmlReportGenerator {
             : (m.stats.skipped ?? 0);
 
         // ── Summary tab content ───────────────────────────────────────────
-        const assertPassRate = passRate(totalAssertionsPassed, totalAssertionsPassed + totalAssertionsFailed);
-        const reqPassRate = passRate(m.stats.passed, m.stats.totalRequests);
+        const assertPassRate = passRate(totalAssertionsPassed + totalAssertionsWarned, totalAssertionsPassed + totalAssertionsFailed + totalAssertionsWarned);
+        const reqPassRate = passRate(m.stats.passed + totalRequestsWarned, m.stats.totalRequests);
         const avgRespTime = m.stats.avgDuration ? fmtMs(Math.round(m.stats.avgDuration)) : '—';
 
         // Serialize the per-request detail payload. Escape angle brackets / line
@@ -864,13 +882,14 @@ export class HtmlReportGenerator {
   .badge-fail{background:#4d1f24;color:#f85149}
 
   /* ── Summary cards ──────────────────────────────────────── */
-  .cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
+  .cards{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:20px}
   @media(max-width:640px){.cards{grid-template-columns:repeat(2,1fr)}}
   .card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px;text-align:center}
   .card-value{font-size:28px;font-weight:700;line-height:1}
   .card-label{font-size:11px;color:#8b949e;margin-top:4px;text-transform:uppercase;letter-spacing:.5px}
   .card-pass .card-value{color:#3fb950}
   .card-fail .card-value{color:#f85149}
+  .card-warn .card-value{color:#d29922}
 
   /* ── Section / table ────────────────────────────────────── */
   .section{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:16px 20px;margin-bottom:16px}
@@ -880,8 +899,10 @@ export class HtmlReportGenerator {
   td{padding:6px 10px;border-bottom:1px solid #21262d;vertical-align:middle}
   tr:last-child td{border-bottom:none}
   tr.row-fail td{background:#1c0f12}
+  tr.row-warn td{background:#1a1600}
   .pass{color:#3fb950}
   .fail{color:#f85149}
+  .warn{color:#d29922}
   .skip{color:#d29922}
   .dim{color:#8b949e;font-size:11px}
 
@@ -905,12 +926,14 @@ export class HtmlReportGenerator {
   .bar-wrap{background:#21262d;border-radius:3px;height:8px;overflow:hidden}
   .bar-pass{background:#1f6feb;height:8px;border-radius:3px}
   .bar-fail{background:#f85149;height:8px;border-radius:3px}
+  .bar-warn{background:#d29922;height:8px;border-radius:3px}
   .req-link{color:#e6edf3}
 
   /* ── Request detail accordion ───────────────────────────── */
   .req-detail{border:1px solid var(--border,#30363d);border-radius:8px;margin-bottom:10px;overflow:hidden}
   .req-pass{--border:#1f6feb40}
   .req-fail{--border:#f8514940}
+  .req-warn{--border:#d2992240}
 
   /* ── Iteration / collection-folder grouping ─────────────── */
   .iter-block{margin-bottom:18px;border:1px solid #30363d;border-radius:8px;overflow:hidden}
@@ -992,6 +1015,7 @@ export class HtmlReportGenerator {
   .assert-msg{color:#8b949e;font-size:11px}
   .assert-counts{font-weight:400;margin-left:6px;font-size:11px}
   .skip-badge{color:#d29922;font-size:11px}
+  .warn-badge{color:#d29922;font-size:11px}
   .assert-skip-name{color:#d29922}
 
   /* ── Error box ───────────────────────────────────────────── */
@@ -1115,6 +1139,10 @@ export class HtmlReportGenerator {
         <div class="card-value">${m.stats.passed}</div>
         <div class="card-label">Passed</div>
       </div>
+      <div class="card ${totalRequestsWarned > 0 ? 'card-warn' : ''}">
+        <div class="card-value">${totalRequestsWarned}</div>
+        <div class="card-label">Warned</div>
+      </div>
       <div class="card ${m.stats.failed > 0 ? 'card-fail' : ''}">
         <div class="card-value">${m.stats.failed}</div>
         <div class="card-label">Failed</div>
@@ -1138,6 +1166,10 @@ export class HtmlReportGenerator {
           <span class="summary-row-value pass">${totalAssertionsPassed}</span>
         </div>
         <div class="summary-row">
+          <span class="summary-row-label">Warned</span>
+          <span class="summary-row-value ${totalAssertionsWarned > 0 ? 'warn' : ''}">${totalAssertionsWarned}</span>
+        </div>
+        <div class="summary-row">
           <span class="summary-row-label">Failed</span>
           <span class="summary-row-value ${totalAssertionsFailed > 0 ? 'fail' : ''}">${totalAssertionsFailed}</span>
         </div>
@@ -1149,10 +1181,10 @@ export class HtmlReportGenerator {
           <span class="summary-row-label">Pass Rate</span>
           <span class="summary-row-value ${totalAssertionsFailed > 0 ? 'fail' : 'pass'}">${assertPassRate}</span>
         </div>
-        ${(totalAssertionsPassed + totalAssertionsFailed) > 0 ? `
+        ${(totalAssertionsPassed + totalAssertionsWarned + totalAssertionsFailed) > 0 ? `
         <div style="margin-top:10px">
           <div class="summary-pass-bar">
-            <div class="summary-pass-fill" style="width:${Math.round(totalAssertionsPassed/(totalAssertionsPassed+totalAssertionsFailed)*100)}%"></div>
+            <div class="summary-pass-fill" style="width:${Math.round((totalAssertionsPassed+totalAssertionsWarned)/(totalAssertionsPassed+totalAssertionsWarned+totalAssertionsFailed)*100)}%"></div>
           </div>
         </div>` : ''}
       </div>
@@ -1167,6 +1199,10 @@ export class HtmlReportGenerator {
         <div class="summary-row">
           <span class="summary-row-label">Passed</span>
           <span class="summary-row-value pass">${m.stats.passed}</span>
+        </div>
+        <div class="summary-row">
+          <span class="summary-row-label">Warned</span>
+          <span class="summary-row-value ${totalRequestsWarned > 0 ? 'warn' : ''}">${totalRequestsWarned}</span>
         </div>
         <div class="summary-row">
           <span class="summary-row-label">Failed</span>
@@ -1300,6 +1336,7 @@ export class HtmlReportGenerator {
           <th>Request</th>
           <th style="width:80px">Assertions</th>
           <th style="width:60px">Pass</th>
+          <th style="width:60px">Warn</th>
           <th style="width:60px">Fail</th>
           <th style="width:70px">Avg</th>
           <th style="width:70px">Pass%</th>

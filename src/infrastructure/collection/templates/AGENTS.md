@@ -278,7 +278,8 @@ pm.test('Has required fields', () => {
 - `pm.response.cookies.get(name)` / `.one(name)` / `.has(name)` / `.toObject()`
 - `pm.execution.setNextRequest(name)` / `.skipRequest()` / `.runRequest(target, cb?)`
 - `pm.visualizer.set(template, data)` / `.clear()`
-- `pm.test(name, fn)` / `.skip()` / `.fail()` / `.index()`
+- `pm.test(name, fn)` / `.skip()` / `.fail()` / `.warn()` / `.index()`
+  - `.warn()` records a warning that appears in reports but never fails the request; a thrown callback becomes the warning detail.
 - `pm.setNextRequest(name)` (top-level alias)
 
 ### Auth & variables

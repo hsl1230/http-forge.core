@@ -225,6 +225,8 @@ export interface RequestStatistics {
     passed: number;
     /** Number of failed executions */
     failed: number;
+    /** Number of warned executions (passed with no failed assertions) */
+    warned: number;
     /** Number of skipped executions */
     skipped: number;
     /** Minimum response time (ms) */
@@ -255,9 +257,11 @@ export interface RunSummary {
     passed: number;
     /** Number of failed requests */
     failed: number;
+    /** Number of warned requests (passed with no failed assertions) */
+    warned: number;
     /** Number of skipped requests */
     skipped: number;
-    /** Pass rate percentage */
+    /** Pass rate percentage — (passed + warned) / totalRequests */
     passRate: number;
     /** Total duration in milliseconds */
     duration: number;
@@ -321,7 +325,7 @@ export interface ITestSuiteService {
  */
 export interface IStatisticsService {
     /** Add a result and update statistics */
-    addResult(requestKey: string, requestName: string, duration: number, passed: boolean, skipped: boolean, error?: string): void;
+    addResult(requestKey: string, requestName: string, duration: number, passed: boolean, skipped: boolean, error?: string, warned?: boolean): void;
     
     /** Get current statistics */
     getStatistics(): RunStatistics;

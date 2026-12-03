@@ -243,7 +243,8 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
       duration: `${result.duration}ms`,
       body: tryParseJson(result.response?.body),
       allPassed: result.passed,
-      assertions: result.assertions?.map(a => ({ name: a.name, passed: a.passed, message: a.message })),
+      warned: result.warned === true,
+      assertions: result.assertions?.map(a => ({ name: a.name, passed: a.passed, status: a.status, message: a.message })),
       ...(include.includes('headers') ? { headers: responseHeaders } : {}),
       ...(include.includes('cookies') ? { cookies: responseCookies } : {}),
       ...(include.includes('tests')
@@ -251,6 +252,7 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
           tests: result.assertions?.map(a => ({
             name: a.name,
             passed: a.passed,
+            status: a.status,
             ...(a.message ? { message: a.message } : {})
           }))
         }

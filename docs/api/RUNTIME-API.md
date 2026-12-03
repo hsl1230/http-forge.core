@@ -189,7 +189,7 @@ interface RunCollectionOptions {
 **Returns:** Result object with:
 - `collection` — Collection name
 - `environment` — Used environment name
-- `summary` — Execution summary (total, passed, failed, allPassed, iterations)
+- `summary` — Execution summary (total, passed, warned, failed, allPassed, iterations)
 - `results` — Per-request results if `include: ['perRequest']` was set
 
 **Example:**
@@ -355,7 +355,7 @@ Flow script execution notes:
 **Returns:** Result object with:
 - `suite` — Suite name
 - `environment` — Used environment name
-- `summary` — Execution summary (total, passed, failed, allPassed, iterations)
+- `summary` — Execution summary (total, passed, warned, failed, allPassed, iterations)
 - `results` — Per-request results if `include: ['perRequest']` was set
 
 **Example:**

@@ -532,6 +532,14 @@ export interface ScriptResult {
 }
 
 /**
+ * Test assertion outcome.
+ *
+ * `passed` remains true for warned assertions so existing pass/fail checks do
+ * not change; `status` is the authoritative distinction.
+ */
+export type AssertionStatus = 'passed' | 'failed' | 'warned' | 'skipped';
+
+/**
  * Test assertion result
  */
 export interface TestAssertion {
@@ -540,6 +548,8 @@ export interface TestAssertion {
     message?: string;
     /** True when the test was explicitly skipped via pm.test.skip(...) */
     skipped?: boolean;
+    /** Authoritative assertion outcome (legacy results may omit it). */
+    status?: AssertionStatus;
 }
 
 // ============================================================
@@ -922,6 +932,8 @@ export interface ExecutionResult {
     duration: number;
     timestamp: number;
     passed: boolean;
+    /** True when the request had warnings but no failed assertions. */
+    warned?: boolean;
     assertions: TestAssertion[];
     consoleOutput?: string[];
     modifiedVariables?: Record<string, string>;

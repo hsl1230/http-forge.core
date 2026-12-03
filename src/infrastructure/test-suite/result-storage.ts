@@ -6,7 +6,7 @@
  * - Dependency Inversion: Define abstractions for storage operations
  */
 
-import { ExecutionResult } from '../../types/types';
+import { AssertionStatus, ExecutionResult } from '../../types/types';
 
 /**
  * HTTP Method encoding for memory efficiency
@@ -41,12 +41,16 @@ export interface ResultSummary {
     d: number;
     /** Passed (p) */
     p: boolean;
-    /** Assertions passed count — excludes skipped (ap) */
+    /** Warned request — passed with no failed assertions (w) */
+    w?: boolean;
+    /** Assertions passed count — excludes skipped and warned (ap) */
     ap: number;
     /** Assertions failed count (af) */
     af: number;
     /** Assertions skipped via pm.test.skip() (as) — omitted when 0 */
     as?: number;
+    /** Assertions warned via pm.test.warn() (aw) — omitted when 0 */
+    aw?: number;
     /** Request ID (r) - used to rebuild filename */
     r: string;
     /** Error message if failed (e) - null if passed */
@@ -81,8 +85,11 @@ export function expandSummary(s: ResultSummary): {
     status: number;
     duration: number;
     passed: boolean;
+    warned: boolean;
     assertionsPassed: number;
     assertionsFailed: number;
+    assertionsWarned: number;
+    assertionsSkipped: number;
     requestId: string;
     resultFile: string;
     error: string | null;
@@ -95,8 +102,11 @@ export function expandSummary(s: ResultSummary): {
         status: s.s,
         duration: s.d,
         passed: s.p,
+        warned: s.w === true,
         assertionsPassed: s.ap,
         assertionsFailed: s.af,
+        assertionsWarned: s.aw ?? 0,
+        assertionsSkipped: s.as ?? 0,
         requestId: s.r,
         resultFile: buildResultFileName(s.i, s.it, s.r),
         error: s.e
@@ -115,6 +125,8 @@ export interface RequestStats {
     passed: number;
     /** Failed executions */
     failed: number;
+    /** Warned executions (passed with no failed assertions) */
+    warned: number;
     /** Total duration for averaging */
     totalDuration: number;
     /** Average duration */
@@ -143,6 +155,8 @@ export interface RunStats {
     passed: number;
     /** Failed requests */
     failed: number;
+    /** Warned requests (passed with no failed assertions) */
+    warned: number;
     /** Skipped requests */
     skipped: number;
     /** Total duration */
@@ -245,6 +259,8 @@ export interface FullResultDetails {
     duration: number;
     /** Whether request passed */
     passed: boolean;
+    /** Whether request passed with warnings but no failures */
+    warned?: boolean;
     /** Execution timestamp */
     timestamp: number;
     /** Request details */
@@ -275,6 +291,8 @@ export interface FullResultDetails {
         message: string | null;
         /** True when explicitly skipped via pm.test.skip() */
         skipped?: boolean;
+        /** Authoritative assertion outcome */
+        status?: AssertionStatus;
     }>;
     /** Error message */
     error: string | null;

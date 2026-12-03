@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nested block labels are preserved in suite result grouping.
 - `ensure-workspace --apply` overwrites `AGENTS.md`, `llms.txt`, and `http-forge-globals.d.ts`, and merges missing items into `jsconfig.json` and `lib/package.json`.
 - AGENTS.md template documents `.http-forge/skills/` and `llms.txt`.
+- `pm.test.warn(name, fn?)` records warnings that never fail a request; warned counts and assertion statuses are persisted in manifests, HTML reports, and `run-summary.md`. Pass rate is now `(passed + warned) / totalRequests`.
 
 ### Changed
 

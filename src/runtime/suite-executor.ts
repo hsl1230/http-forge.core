@@ -15,6 +15,7 @@ import type { ICookieJar, PreRequestScriptContext, ResponseContext } from '../in
 import type { SuiteRequest } from '../infrastructure/test-suite/interfaces';
 import { redactHeaders } from '../infrastructure/security/sensitive-data-redactor';
 import { JUnitReportGenerator } from '../infrastructure/test-suite/junit-report-generator';
+import { isWarnedResult } from '../infrastructure/test-suite/assertion-status';
 import { ResultStorageService } from '../infrastructure/test-suite/result-storage-service';
 import type { CollectionRequest, ExecutionRequest, ExecutionResult, RequestAuth, RequestScripts } from '../types/types';
 import { evaluateExpression } from '../utils/expression-evaluator';
@@ -616,7 +617,10 @@ export class SuiteExecutor {
         noAssertionNames.add(req.name);
       }
 
-      if (result.passed) {
+      const warned = isWarnedResult(result);
+      if (result.passed && warned) {
+        totalWarned++;
+      } else if (result.passed) {
         totalPassed++;
       } else {
         totalFailed++;
@@ -627,7 +631,7 @@ export class SuiteExecutor {
         totalSkipped++;
       }
 
-      const completedCount = totalPassed + totalFailed;
+      const completedCount = totalPassed + totalWarned + totalFailed;
       observer?.onRequestResult?.({
         result,
         summary,
@@ -644,6 +648,7 @@ export class SuiteExecutor {
         total: estimatedTotalRequests,
         passed: totalPassed,
         failed: totalFailed,
+        warned: totalWarned,
         skipped: totalSkipped
       });
 
@@ -1028,6 +1033,7 @@ export class SuiteExecutor {
     const failedResults: object[] = [];
     let totalPassed = 0;
     let totalFailed = 0;
+    let totalWarned = 0;
     let totalSkipped = 0;
     // Set so duplicate names across iterations are counted only once
     const noAssertionNames = new Set<string>();
@@ -1124,9 +1130,10 @@ export class SuiteExecutor {
         suiteId: suite.id,
         status,
         summary: {
-          total: totalPassed + totalFailed,
+          total: totalPassed + totalWarned + totalFailed,
           passed: totalPassed,
           failed: totalFailed,
+          warned: totalWarned,
           skipped: totalSkipped,
           allPassed: totalFailed === 0,
           ...(durationStats ? { durationMs: durationStats } : {})
@@ -1154,9 +1161,10 @@ export class SuiteExecutor {
       [summaryKey]: suite.name,
       environment: env,
       summary: {
-        total: totalPassed + totalFailed,
+        total: totalPassed + totalWarned + totalFailed,
         passed: totalPassed,
         failed: totalFailed,
+        warned: totalWarned,
         ...(iterations > 1 ? { iterations } : {}),
         ...(concurrency > 1 ? { concurrency } : {}),
         allPassed: totalFailed === 0,

@@ -14,7 +14,7 @@ export interface McpRunRecord {
   startedAt: number;
   completedAt?: number;
   progress: { completed: number; total: number };
-  summary: { passed: number; failed: number; total: number; allPassed: boolean };
+  summary: { passed: number; failed: number; total: number; warned?: number; allPassed: boolean };
   failedRequests: object[];
   allResults: object[];
   reportPath: string | null;

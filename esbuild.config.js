@@ -67,7 +67,10 @@ const external = [
 // Raised to 805 KB (2026-11) for the core suite engine unification: run
 // observer/progress events, abort/cookie/data-row ports, request resolver for
 // embedded suite requests, and pm.setNextRequest flow control (~2.5 KB minified).
-const SIZE_BUDGET_BYTES = 807 * 1024;
+// Raised to 810 KB (2026-12) for the fourth `warned` run status: pm.test.warn,
+// assertion status helpers, manifest/request warnings, and warned sections in
+// HTML/markdown reports (~2.7 KB minified).
+const SIZE_BUDGET_BYTES = 810 * 1024;
 
 async function build() {
   const commonConfig = {
