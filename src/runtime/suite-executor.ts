@@ -765,7 +765,10 @@ export class SuiteExecutor {
           }
         }
         const nextBlockLabel = typeof node.name === 'string' ? node.name.trim() : '';
-        return executeNodes(iter, blockNodes, nextBlockLabel || blockLabel);
+        const accumulatedBlockLabel = nextBlockLabel
+            ? (blockLabel ? `${blockLabel}/${nextBlockLabel}` : nextBlockLabel)
+            : blockLabel;
+        return executeNodes(iter, blockNodes, accumulatedBlockLabel);
       }
 
       if (type === 'script') {

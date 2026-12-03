@@ -9,6 +9,7 @@
  */
 
 import * as fs from 'fs';
+import * as crypto from 'crypto';
 import * as path from 'path';
 import type { TestSuite } from './interfaces';
 
@@ -24,6 +25,22 @@ export function resolveSuiteDirectory(
     return suite.folderPath
         ? path.join(suitesDir, ...suite.folderPath.split('/'), suite.id)
         : path.join(suitesDir, suite.id);
+}
+
+/**
+ * Build a stable, unique id for a virtual composite suite created from a set
+ * of suites. The id is derived from the sorted suite ids so the same
+ * combination always reuses the same run-history directory.
+ */
+export function buildCompositeSuiteId(suiteIds: readonly string[]): string {
+    const sorted = [...new Set(suiteIds.map((id) => String(id).trim()).filter(Boolean))]
+        .sort();
+    const digest = crypto
+        .createHash('sha256')
+        .update(sorted.join('\u0000'))
+        .digest('hex')
+        .slice(0, 16);
+    return `composite-${digest}`;
 }
 
 /** Drop `.`/`..` segments so a ref can never escape its `scripts/`/`blocks/` root. */
