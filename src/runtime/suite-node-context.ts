@@ -31,3 +31,27 @@ export function toResponseContext(result: ExecutionResult): ResponseContext {
         : 0,
   };
 }
+
+
+/**
+ * Apply a script's `modifiedRequest` snapshot onto the request about to be sent.
+ */
+export function applyRequestOverrides(target: any, o: any): void {
+  if (!o || typeof o !== 'object') return;
+  if (o.url) target.url = o.url;
+  if (o.method) target.method = o.method;
+  if (o.headers && typeof o.headers === 'object') {
+    target.headers = { ...(target.headers ?? {}), ...o.headers };
+  }
+  if (o.body !== undefined) {
+    target.body = o.body === null
+      ? target.body
+      : (typeof o.body === 'string' ? { type: 'raw', format: 'json', content: o.body } : o.body);
+  }
+  if (o.query && typeof o.query === 'object') {
+    target.query = { ...(target.query ?? {}), ...o.query };
+  }
+  if (o.params && typeof o.params === 'object') {
+    target.params = { ...(target.params ?? {}), ...o.params };
+  }
+}

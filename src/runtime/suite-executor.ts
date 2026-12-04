@@ -9,44 +9,31 @@
 
 import type { ServiceContainer } from '../di/service-container';
 import { InMemoryCookieJar } from '../infrastructure/cookie/in-memory-cookie-jar';
-import { CollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor';
 import type { ConsoleOutputCallback } from '../infrastructure/execution/collection-request-executor-interfaces';
-import type { ICookieJar, PreRequestScriptContext, ResponseContext } from '../infrastructure/script/interfaces';
+import type { ICookieJar } from '../infrastructure/script/interfaces';
 import type { SuiteRequest } from '../infrastructure/test-suite/interfaces';
-import { redactHeaders } from '../infrastructure/security/sensitive-data-redactor';
 import { JUnitReportGenerator } from '../infrastructure/test-suite/junit-report-generator';
-import { isWarnedResult } from '../infrastructure/test-suite/assertion-status';
 import { ResultStorageService } from '../infrastructure/test-suite/result-storage-service';
-import type { CollectionRequest, ExecutionRequest, ExecutionResult, RequestAuth, RequestScripts } from '../types/types';
+import type { CollectionRequest, RequestAuth, RequestScripts } from '../types/types';
 import { evaluateExpression } from '../utils/expression-evaluator';
-import { deserializeTypedRecord, deserializeTypedValue, serializeTypedValue } from '../utils/typed-value';
-import { findRequestInCollection } from './collection-traversal';
 import type { ISuiteRunObserver, SuiteRunDurationStats } from './suite-run-observer';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  applyOverrides,
   getDirectMaxRequestsLimit,
-  getRedactedCookies,
-  getRedactedResponseHeaders,
-  isSuccessfulExecutionStatus,
-  resolveInheritedAuth,
   shouldEnforceMaxRequests,
   shouldGenerateReports,
-  toExecutionRequest,
   toStringRecord,
-  tryParseJson,
 } from './execution-helpers';
-import { resolveResultGrouping } from './result-grouping';
-import { toResponseContext, toStringHeaders } from './suite-node-context';
 import { warnOnCollectionVersionDrift } from './suite-drift-guard';
 import { SuiteRunState } from './suite-run-state';
 import { SuiteScriptRunner } from './suite-script-runner';
-
-type NodeExecutionOutcome = {
-  /** `undefined` = continue, `null` = stop the run, string = pm.setNextRequest target. */
-  jumpTo?: string | null;
-};
+import { SuiteRequestRunner } from './suite-request-runner';
+import { SuiteFlowRunner } from './suite-flow-runner';
+import type { NodeExecutionOutcome } from './suite-flow-runner';
+import { createSuiteExpressionContext } from './suite-expression-context';
+import { buildSuiteRunOutput } from './suite-run-output';
+import { countEligibleRequests, estimateEnabledRequestNodes } from './suite-node-utils';
 
 /** A suite request resolved through a host-provided store (embedded copy, scripts, auth chains). */
 export interface ResolvedSuiteRequest {
@@ -65,32 +52,6 @@ export interface ResolvedSuiteRequest {
  */
 export interface ISuiteRequestResolver {
   resolveRequestEntry(suiteRequest: SuiteRequest): ResolvedSuiteRequest | undefined;
-}
-
-/**
- * Apply a script's `modifiedRequest` snapshot onto the request that is about to
- * be sent. Shared by standalone pre-script nodes and request-node pre-scripts.
- */
-function applyRequestOverrides(target: any, o: any): void {
-  if (!o || typeof o !== 'object') {
-    return;
-  }
-  if (o.url) target.url = o.url;
-  if (o.method) target.method = o.method;
-  if (o.headers && typeof o.headers === 'object') {
-    target.headers = { ...(target.headers ?? {}), ...o.headers };
-  }
-  if (o.body !== undefined) {
-    target.body = o.body === null
-      ? target.body
-      : (typeof o.body === 'string' ? { type: 'raw', format: 'json', content: o.body } : o.body);
-  }
-  if (o.query && typeof o.query === 'object') {
-    target.query = { ...(target.query ?? {}), ...o.query };
-  }
-  if (o.params && typeof o.params === 'object') {
-    target.params = { ...(target.params ?? {}), ...o.params };
-  }
 }
 
 /**
@@ -152,88 +113,13 @@ export class SuiteExecutor {
       getIterationRow: (i: number) => iterationRows.get(i) ?? {},
     });
 
+    warnOnCollectionVersionDrift(suite, container.collection as any);
+
     // Progress denominator; assigned once the root graph is known.
     let estimatedTotalRequests = 0;
 
     function safeNodeName(node: any): string {
       return node?.name || node?.label || node?.id || 'flow-node';
-    }
-
-    function createExpressionContext(node: any, iter: number): Record<string, unknown> {
-      const resolvedEnv = container.environmentConfig.getResolvedEnvironment(env);
-      const decodedVars = deserializeTypedRecord(flowState.vars as Record<string, unknown>);
-
-      const variablesApi = {
-        get: (key: string) => deserializeTypedValue(flowState.vars[key]),
-        set: (key: string, value: unknown) => {
-          if (typeof key === 'string' && key.trim()) {
-            flowState.vars[key] = serializeTypedValue(value);
-          }
-        },
-        unset: (key: string) => {
-          if (typeof key === 'string' && key.trim()) {
-            delete flowState.vars[key];
-          }
-        },
-        has: (key: string) => Object.prototype.hasOwnProperty.call(flowState.vars, key),
-        toObject: () => ({ ...decodedVars })
-      };
-
-      const environmentApi = {
-        get: (key: string) => deserializeTypedValue(resolvedEnv?.variables?.[key]),
-        set: (key: string, value: unknown) => {
-          if (typeof key === 'string' && key.trim()) {
-            container.environmentConfig.setEnvironmentVariable(key, serializeTypedValue(value), env);
-          }
-        },
-        unset: (key: string) => {
-          if (typeof key === 'string' && key.trim()) {
-            container.environmentConfig.deleteEnvironmentVariable(key, env);
-          }
-        },
-        clear: () => {
-          container.environmentConfig.clearEnvironmentVariables(env);
-        }
-      };
-
-      const globalsApi = {
-        get: (key: string) => deserializeTypedValue(container.environmentConfig.getGlobalVariables()?.[key]),
-        set: (key: string, value: unknown) => {
-          if (typeof key === 'string' && key.trim()) {
-            container.environmentConfig.setGlobalVariable(key, serializeTypedValue(value));
-          }
-        },
-        unset: (key: string) => {
-          if (typeof key === 'string' && key.trim()) {
-            container.environmentConfig.deleteGlobalVariable(key);
-          }
-        },
-        clear: () => {
-          container.environmentConfig.clearGlobalVariables();
-        }
-      };
-
-      const pmApi = {
-        variables: variablesApi,
-        environment: environmentApi,
-        globals: globalsApi,
-        iterationData: {
-          get: (key: string) => iterationRows.get(iter)?.[key],
-          has: (key: string) => Object.prototype.hasOwnProperty.call(iterationRows.get(iter) ?? {}, key),
-          toObject: () => ({ ...(iterationRows.get(iter) ?? {}) })
-        }
-      };
-
-      return {
-        vars: decodedVars,
-        lastResult: flowState.lastResult,
-        iteration: iter,
-        node,
-        // All three aliases exposed so conditions can use pm.*, ctx.*, or hf.*
-        pm: pmApi,
-        ctx: pmApi,
-        hf: pmApi
-      };
     }
 
     function evaluateNodeCondition(expression: unknown, node: any, iter: number): boolean {
@@ -245,565 +131,13 @@ export class SuiteExecutor {
       return Boolean(value);
     }
 
-    function toFlatRequestRef(node: any): SuiteRequest | undefined {
-      const request = node?.type === 'request' && node?.request ? node.request : node;
-      if (!request || typeof request !== 'object') {
-        return undefined;
-      }
-
-      if (!request.collectionId || !request.requestId || !request.name) {
-        return undefined;
-      }
-
-      return {
-        slug: request.slug,
-        collectionId: request.collectionId,
-        collectionName: request.collectionName ?? '',
-        requestId: request.requestId,
-        name: request.name,
-        method: request.method ?? 'GET',
-        folderPath: request.folderPath ?? '',
-        enabled: request.enabled,
-      };
-    }
-
-    /** Name matched by `pm.setNextRequest`. Mirrors the flat-suite first-match rule. */
-    function requestNodeName(node: any): string | undefined {
-      if (!node || typeof node !== 'object' || node.type !== 'request') {
-        return undefined;
-      }
-      return node.request?.name || node.name;
-    }
-
-    function isRequestNode(node: any): boolean {
-      if (!node || typeof node !== 'object') {
-        return false;
-      }
-
-      if (node.type === 'request') {
-        return !!toFlatRequestRef(node);
-      }
-
-      return !!(node.collectionId && node.requestId && node.name);
-    }
-
-    function resolveChildren(node: any, keys: string[]): any[] {
-      for (const key of keys) {
-        const value = node?.[key];
-        if (Array.isArray(value)) {
-          return value;
-        }
-      }
-      return [];
-    }
-
-    async function executeRequestRef(
-      iter: number,
-      req: SuiteRequest,
-      blockLabel?: string
-    ): Promise<string | null | undefined> {
-      if (abortCtrl.signal.aborted) {
-        return undefined;
-      }
-
-      if (req.enabled === false) {
-        return undefined;
-      }
-
-      if (filter && !filter.some(f => req.name.toLowerCase().includes(f.toLowerCase()))) {
-        return undefined;
-      }
-
-      let request: CollectionRequest;
-      let collectionScripts: RequestScripts | undefined;
-      let folderScriptsChain: RequestScripts[] = [];
-      let collectionAuth: RequestAuth | undefined;
-      let folderAuthChain: RequestAuth[] = [];
-      let collectionName: string;
-      let folderPath: string;
-
-      if (requestResolver) {
-        const resolved = requestResolver.resolveRequestEntry(req);
-        if (!resolved) {
-          return undefined;
-        }
-        request = resolved.request;
-        collectionScripts = resolved.collectionScripts;
-        folderScriptsChain = resolved.folderScriptsChain ?? [];
-        collectionAuth = resolved.collectionAuth;
-        folderAuthChain = resolved.folderAuthChain ?? [];
-        collectionName = resolved.resolvedCollectionName ?? req.collectionName ?? '';
-        folderPath = resolved.resolvedFolderPath ?? req.folderPath ?? '';
-      } else {
-        const collection = container.collection.getCollection(req.collectionId);
-        if (!collection) {
-          return undefined;
-        }
-
-        const found = findRequestInCollection(collection, req.requestId);
-        if (!found) {
-          return undefined;
-        }
-
-        // The loaded collection may be light (metadata only): hydrate heavy
-        // fields (body/scripts) before executing. findRequest enriches on demand.
-        request = container.collection.findRequest(collection.id, req.requestId) ?? found.request;
-        collectionScripts = collection.scripts;
-        folderScriptsChain = found.folderScriptsChain;
-        collectionAuth = collection.auth;
-        folderAuthChain = found.folderAuthChain;
-        collectionName = collection.name;
-        folderPath = req.folderPath ?? '';
-      }
-
-      const effectiveAuth = resolveInheritedAuth(request.auth, folderAuthChain, collectionAuth);
-
-      const executor = new CollectionRequestExecutor(
-        container.httpRequest,
-        container.scriptExecutor,
-        container.environmentConfig,
-        container.requestPreparer,
-        env,
-        cookieJar,
-        collectionScripts,
-        folderScriptsChain,
-        onConsoleOutput,
-        collectionName,
-        collectionAuth,
-        iter,
-        iterations,
-        container.webSocketClient,
-        container.socketIoClient
-      );
-      executor.setIterationData({ ...(iterationRows.get(iter) ?? {}) });
-
-      const execReq = applyOverrides(toExecutionRequest({ ...request, auth: effectiveAuth }), {
-        headers: args.headers,
-        query: args.query,
-        body: args.body,
-        variables: {
-          ...flowState.vars,
-          ...(args.variables as Record<string, unknown> | undefined)
-        }
-      });
-
-      // Apply any request mutations captured from a preceding suite pre-script node.
-      if (flowState.pendingRequestOverrides) {
-        applyRequestOverrides(execReq, flowState.pendingRequestOverrides);
-        flowState.pendingRequestOverrides = undefined;
-      }
-
-      const result: ExecutionResult = await executor.execute(execReq, toStringRecord(flowState.vars), abortCtrl.signal);
-      flowState.lastResult = result;
-
-      const nextRequest = result.nextRequest;
-
-      if (result.modifiedVariables && typeof result.modifiedVariables === 'object') {
-        // `modifiedVariables` is a full local snapshot from the script session.
-        // Replace instead of merge to honor pm.variables/environment unset/clear.
-        flowState.vars = { ...result.modifiedVariables };
-      }
-
-      const grouping = resolveResultGrouping({
-        collectionName,
-        folderPath,
-        blockLabel
-      });
-
-      result.folderPath = folderPath;
-      result.collectionName = collectionName;
-      result.groupPath = grouping.groupPath;
-      result.groupType = grouping.groupType;
-      result.requestId = req.requestId;
-      result.name = req.name;
-      const summary = await resultStorage.saveResult(iter, result);
-
-      if (!(result.assertions?.length)) {
-        noAssertionNames.add(req.name);
-      }
-
-      const warned = isWarnedResult(result);
-      if (result.passed && warned) {
-        totalWarned++;
-      } else if (result.passed) {
-        totalPassed++;
-      } else {
-        totalFailed++;
-      }
-
-      const isSkipped = result.response?.statusText === 'Skipped';
-      if (isSkipped) {
-        totalSkipped++;
-      }
-
-      const completedCount = totalPassed + totalWarned + totalFailed;
-      observer?.onRequestResult?.({
-        result,
-        summary,
-        iteration: iter,
-        completedCount,
-        totalRequests: estimatedTotalRequests,
-        collectionId: req.collectionId,
-        collectionName,
-        groupPath: grouping.groupPath,
-        groupType: grouping.groupType
-      });
-      observer?.onProgress?.({
-        current: completedCount,
-        total: estimatedTotalRequests,
-        passed: totalPassed,
-        failed: totalFailed,
-        warned: totalWarned,
-        skipped: totalSkipped
-      });
-
-      if (include.includes('perRequest')) {
-        perRequestResults.push({
-          name: req.name,
-          requestId: req.requestId,
-          iteration: iter,
-          status: result.response?.status,
-          ok: isSuccessfulExecutionStatus(result.response?.status, execReq.requestType),
-          duration: `${result.duration}ms`,
-          allPassed: result.passed,
-          ...(include.includes('consoleOutput') && result.consoleOutput?.length
-            ? { consoleOutput: result.consoleOutput }
-            : {})
-        });
-      }
-
-      if (!result.passed) {
-        failedResults.push({
-          name: req.name,
-          requestId: req.requestId,
-          iteration: iter,
-          method: result.executedRequest?.method,
-          url: result.executedRequest?.url,
-          requestBody: tryParseJson(result.executedRequest?.body?.content as string) ?? result.executedRequest?.body?.content ?? null,
-          requestHeaders: redactHeaders(result.executedRequest?.headers ?? {}),
-          status: result.response?.status,
-          duration: `${result.duration}ms`,
-          body: tryParseJson(result.response?.body),
-          headers: getRedactedResponseHeaders(result.response?.headers),
-          cookies: getRedactedCookies(result.response?.cookies),
-          failedTests: result.assertions?.filter((a: any) => !a.passed).map((a: any) => ({
-            name: a.name,
-            ...(a.message ? { message: a.message } : {})
-          })),
-          ...(result.error ? { error: result.error } : {}),
-          ...(include.includes('consoleOutput') && result.consoleOutput?.length
-            ? { consoleOutput: result.consoleOutput }
-            : {})
-        });
-        if (stopOnError) {
-          abortCtrl.abort();
-        }
-      }
-
-      if (delayMs > 0 && !abortCtrl.signal.aborted) {
-        await new Promise(r => setTimeout(r, delayMs));
-      }
-
-      return nextRequest;
-    }
-
-    async function executeNodes(iter: number, nodes: any[], blockLabel?: string): Promise<NodeExecutionOutcome> {
-      for (let index = 0; index < nodes.length; index++) {
-        if (abortCtrl.signal.aborted) {
-          break;
-        }
-        const outcome = await executeNode(iter, nodes[index], blockLabel);
-        if (outcome.jumpTo !== undefined) {
-          if (outcome.jumpTo === null) {
-            return { jumpTo: null };
-          }
-          // First-match within this sibling list, including backwards
-          // (pm.setNextRequest semantics from the previous flat runner).
-          const targetIndex = nodes.findIndex((candidate) => requestNodeName(candidate) === outcome.jumpTo);
-          if (targetIndex === -1) {
-            return { jumpTo: outcome.jumpTo };
-          }
-          index = targetIndex - 1;
-        }
-      }
-      return {};
-    }
-
-    async function executeNode(iter: number, node: any, blockLabel?: string): Promise<NodeExecutionOutcome> {
-      if (!node || typeof node !== 'object') {
-        return {};
-      }
-
-      if (node.enabled === false) {
-        return {};
-      }
-
-      if (!evaluateNodeCondition(node.condition, node, iter)) {
-        return {};
-      }
-
-      if (isRequestNode(node)) {
-        const req = toFlatRequestRef(node);
-        const jumpTo = req
-          ? await executeRequestRef(iter, req, blockLabel)
-          : undefined;
-        return { jumpTo };
-      }
-
-      const type = typeof node.type === 'string' ? node.type.toLowerCase() : '';
-      const thenNodes = resolveChildren(node, ['then', 'nodes', 'body']);
-
-      if (type === 'block') {
-        // Resolve external block: read the file at execution time so external
-        // edits are reflected (no persistent content cache).
-        let blockNodes = thenNodes;
-        // `blockRef` only exists for external blocks; a missing `storage` is a
-        // legacy external block, only an explicit `inline` keeps nodes in JSON.
-        if (node.storage !== 'inline' && node.blockRef && suiteDir) {
-          try {
-            const ref = String(node.blockRef).replace(/\\/g, '/').replace(/^\.\//, '');
-            const blockRef = ref.startsWith('blocks/')
-              ? (ref.endsWith('.block.json') ? ref : `${ref}.block.json`)
-              : `blocks/${ref.replace(/\.block\.json$/, '')}.block.json`;
-            const blockPath = path.join(suiteDir, blockRef);
-            if (fs.existsSync(blockPath)) {
-              const blockData = JSON.parse(fs.readFileSync(blockPath, 'utf-8'));
-              blockNodes = blockData.nodes || [];
-            }
-          } catch {
-            // Fall through — execute with in-memory nodes
-          }
-        }
-        const nextBlockLabel = typeof node.name === 'string' ? node.name.trim() : '';
-        const accumulatedBlockLabel = nextBlockLabel
-            ? (blockLabel ? `${blockLabel}/${nextBlockLabel}` : nextBlockLabel)
-            : blockLabel;
-        return executeNodes(iter, blockNodes, accumulatedBlockLabel);
-      }
-
-      if (type === 'script') {
-        const source = scriptRunner.resolveNodeScriptSource(node);
-        const phase = node.phase === 'post' ? 'post' : 'pre';
-        const options = phase === 'post' && flowState.lastResult
-          ? { response: toResponseContext(flowState.lastResult), request: flowState.lastResult.executedRequest as any }
-          : undefined;
-        const result = await scriptRunner.run(source, node, iter, phase, options);
-        if (phase === 'pre' && result?.modifiedRequest) {
-          flowState.pendingRequestOverrides = result.modifiedRequest;
-        }
-        return { jumpTo: result.nextRequest };
-      }
-
-      if (type === 'if') {
-        const ifExpr = typeof node.if === 'string' ? node.if : node.condition;
-        if (evaluateNodeCondition(ifExpr, node, iter)) {
-          return executeNodes(iter, thenNodes, blockLabel);
-        }
-
-        if (Array.isArray(node.elseif)) {
-          for (const branch of node.elseif) {
-            if (evaluateNodeCondition(branch?.condition, branch, iter)) {
-              return executeNodes(iter, resolveChildren(branch, ['then', 'nodes', 'body']), blockLabel);
-            }
-          }
-        }
-
-        return executeNodes(iter, resolveChildren(node, ['else', 'elseNodes']), blockLabel);
-      }
-
-      if (type === 'switch') {
-        const switchValue = evaluateExpression(String(node.expression ?? ''), createExpressionContext(node, iter));
-
-        if (Array.isArray(node.cases)) {
-          for (const caseNode of node.cases) {
-            const caseMatches = Object.prototype.hasOwnProperty.call(caseNode ?? {}, 'equals')
-              ? caseNode.equals === switchValue
-              : evaluateNodeCondition(caseNode?.condition, caseNode, iter);
-            if (caseMatches) {
-              return executeNodes(iter, resolveChildren(caseNode, ['then', 'nodes', 'body']), blockLabel);
-            }
-          }
-        }
-
-        return executeNodes(iter, resolveChildren(node, ['default', 'defaultNodes']), blockLabel);
-      }
-
-      if (type === 'while') {
-        const loopCondition = typeof node.while === 'string' ? node.while : node.condition;
-        const maxIterations = Math.max(1, Math.min(10_000, Number(node.maxIterations ?? maxNodeLoopIterations)));
-        let count = 0;
-        while (evaluateNodeCondition(loopCondition, node, iter)) {
-          count += 1;
-          if (count > maxIterations) {
-            throw new Error(`Suite while loop exceeded maxIterations (${maxIterations}) on node "${safeNodeName(node)}"`);
-          }
-          const outcome = await executeNodes(iter, thenNodes, blockLabel);
-          if (outcome.jumpTo !== undefined) {
-            return outcome;
-          }
-          if (abortCtrl.signal.aborted) {
-            break;
-          }
-        }
-        return {};
-      }
-
-      if (type === 'for') {
-        const maxIterations = Math.max(1, Math.min(10_000, Number(node.maxIterations ?? maxNodeLoopIterations)));
-        const initScript = scriptRunner.normalizeScript(node.init);
-        const updateScript = scriptRunner.normalizeScript(node.update);
-        // loopCondition is the canonical field; fall back to legacy condition field for old suites
-        const conditionExpr = typeof (node as any).loopCondition === 'string' && (node as any).loopCondition.trim()
-          ? (node as any).loopCondition
-          : typeof node.condition === 'string' && node.condition.trim()
-            ? node.condition
-            : 'true';
-
-        if (initScript) {
-          await scriptRunner.run(initScript, node, iter, 'pre');
-        }
-
-        let count = 0;
-        while (evaluateNodeCondition(conditionExpr, node, iter)) {
-          count += 1;
-          if (count > maxIterations) {
-            throw new Error(`Suite for loop exceeded maxIterations (${maxIterations}) on node "${safeNodeName(node)}"`);
-          }
-
-          const outcome = await executeNodes(iter, thenNodes, blockLabel);
-          if (outcome.jumpTo !== undefined) {
-            return outcome;
-          }
-          if (abortCtrl.signal.aborted) {
-            break;
-          }
-
-          if (updateScript) {
-            await scriptRunner.run(updateScript, node, iter, 'post');
-          }
-        }
-        return {};
-      }
-
-      // Unknown node type with nested children: execute as a generic block.
-      if (thenNodes.length > 0) {
-        return executeNodes(iter, thenNodes, blockLabel);
-      }
-      return {};
-    }
-
-    function countEligibleRequests(nodes: any[]): number {
-      let count = 0;
-      const stack = [...nodes];
-      while (stack.length > 0) {
-        const node = stack.pop();
-        if (!node || typeof node !== 'object' || node.enabled === false) {
-          continue;
-        }
-
-        if (isRequestNode(node)) {
-          const req = toFlatRequestRef(node);
-          if (req && (!filter || filter.some(f => req.name.toLowerCase().includes(f.toLowerCase())))) {
-            count += 1;
-          }
-          continue;
-        }
-
-        for (const key of ['nodes', 'then', 'body', 'else', 'elseNodes', 'default', 'defaultNodes']) {
-          if (Array.isArray(node[key])) {
-            stack.push(...node[key]);
-          }
-        }
-
-        if (Array.isArray(node.elseif)) {
-          for (const branch of node.elseif) {
-            if (Array.isArray(branch?.nodes)) {
-              stack.push(...branch.nodes);
-            }
-            if (Array.isArray(branch?.then)) {
-              stack.push(...branch.then);
-            }
-          }
-        }
-
-        if (Array.isArray(node.cases)) {
-          for (const caseNode of node.cases) {
-            if (Array.isArray(caseNode?.nodes)) {
-              stack.push(...caseNode.nodes);
-            }
-            if (Array.isArray(caseNode?.then)) {
-              stack.push(...caseNode.then);
-            }
-          }
-        }
-      }
-      return count;
-    }
-
-    /**
-     * Estimate the enabled request count for progress reporting. Branch nodes
-     * contribute their largest branch; loops contribute `maxIterations` passes.
-     * This is only a denominator — the actual executed count is reported by
-     * `onRequestResult`.
-     */
-    function estimateEnabledRequestNodes(nodes: any[]): number {
-      let count = 0;
-      for (const node of nodes || []) {
-        if (!node || typeof node !== 'object' || node.enabled === false) {
-          continue;
-        }
-        if (isRequestNode(node)) {
-          count += 1;
-          continue;
-        }
-
-        const type = typeof node.type === 'string' ? node.type.toLowerCase() : '';
-        if (type === 'if') {
-          const branchCounts: number[] = [estimateEnabledRequestNodes(resolveChildren(node, ['then', 'nodes', 'body']))];
-          if (Array.isArray(node.elseif)) {
-            for (const branch of node.elseif) {
-              branchCounts.push(estimateEnabledRequestNodes(resolveChildren(branch, ['then', 'nodes', 'body'])));
-            }
-          }
-          branchCounts.push(estimateEnabledRequestNodes(resolveChildren(node, ['else', 'elseNodes'])));
-          count += Math.max(...branchCounts, 0);
-          continue;
-        }
-
-        if (type === 'switch') {
-          const branchCounts: number[] = [];
-          if (Array.isArray(node.cases)) {
-            for (const caseNode of node.cases) {
-              branchCounts.push(estimateEnabledRequestNodes(resolveChildren(caseNode, ['then', 'nodes', 'body'])));
-            }
-          }
-          branchCounts.push(estimateEnabledRequestNodes(resolveChildren(node, ['default', 'defaultNodes'])));
-          count += Math.max(...branchCounts, 0);
-          continue;
-        }
-
-        if (type === 'while' || type === 'for') {
-          const perLoop = estimateEnabledRequestNodes(resolveChildren(node, ['then', 'nodes', 'body']));
-          const configured = Number(node.maxIterations);
-          const loopIterations = Number.isFinite(configured) && configured > 0
-            ? Math.max(1, Math.min(10_000, Math.floor(configured)))
-            : 1;
-          count += perLoop * loopIterations;
-          continue;
-        }
-
-        count += estimateEnabledRequestNodes(resolveChildren(node, ['then', 'nodes', 'body']));
-      }
-      return count;
-    }
-
     const rootNodes: any[] = Array.isArray(suite.nodes)
       ? suite.nodes
       : Array.isArray(suite.requests)
         ? suite.requests.map((request: any) => ({ type: 'request', request }))
         : [];
 
-    const eligibleRequestCount = countEligibleRequests(rootNodes);
+    const eligibleRequestCount = countEligibleRequests(rootNodes, filter);
 
     if (enforceMaxRequests) {
       const maxRequests = getDirectMaxRequestsLimit();
@@ -857,6 +191,60 @@ export class SuiteExecutor {
     }
     const cookieJar = (args.cookieJar as ICookieJar | undefined) ?? new InMemoryCookieJar();
 
+    const runCounters = {
+      get passed() { return totalPassed; },
+      set passed(v: number) { totalPassed = v; },
+      get warned() { return totalWarned; },
+      set warned(v: number) { totalWarned = v; },
+      get failed() { return totalFailed; },
+      set failed(v: number) { totalFailed = v; },
+      get skipped() { return totalSkipped; },
+      set skipped(v: number) { totalSkipped = v; },
+      perRequestResults,
+      failedResults,
+      noAssertionNames,
+    };
+
+    const requestRunner = new SuiteRequestRunner({
+      container,
+      env,
+      iterations,
+      cookieJar,
+      state: flowState,
+      requestResolver,
+      args,
+      filter,
+      include,
+      delayMs,
+      stopOnError,
+      abortCtrl,
+      getIterationRow: (i: number) => iterationRows.get(i) ?? {},
+      resultStorage,
+      observer,
+      getEstimatedTotalRequests: () => estimatedTotalRequests,
+      counters: runCounters,
+      onConsoleOutput,
+    });
+
+    const createExpressionContext = createSuiteExpressionContext({
+      container,
+      env,
+      state: flowState,
+      getIterationRow: (i: number) => iterationRows.get(i) ?? {},
+    });
+
+    const flowRunner = new SuiteFlowRunner({
+      abortSignal: abortCtrl.signal,
+      suiteDir,
+      maxNodeLoopIterations,
+      state: flowState,
+      scriptRunner,
+      requestRunner,
+      createExpressionContext,
+      evaluateCondition: evaluateNodeCondition,
+      safeNodeName,
+    });
+
     observer?.onRunStart?.({
       runId,
       suiteId: suite.id,
@@ -881,7 +269,7 @@ export class SuiteExecutor {
       if (Object.keys(row).length > 0) {
         flowState.vars = { ...flowState.vars, ...row };
       }
-      return executeNodes(iter, rootNodes);
+      return flowRunner.executeNodes(iter, rootNodes);
     }
 
     const toDurationStats = (): SuiteRunDurationStats | null => {
@@ -958,67 +346,25 @@ export class SuiteExecutor {
     }
 
     const summaryKey = source === 'collection' ? 'collection' : 'suite';
-
-    // Compute latency percentiles from all stored results
     const durationMs = toDurationStats();
 
-    const out: Record<string, unknown> = {
-      [summaryKey]: suite.name,
+    return buildSuiteRunOutput({
+      suiteName: suite.name,
+      summaryKey,
       environment: env,
-      summary: {
-        total: totalPassed + totalWarned + totalFailed,
-        passed: totalPassed,
-        failed: totalFailed,
-        warned: totalWarned,
-        ...(iterations > 1 ? { iterations } : {}),
-        ...(concurrency > 1 ? { concurrency } : {}),
-        allPassed: totalFailed === 0,
-        ...(durationMs ? { durationMs } : {})
-      }
-    };
-
-    if (totalFailed > 0 || include.includes('failedOnly')) {
-      out.failedRequests = failedResults;
-    }
-
-    if (include.includes('perRequest')) {
-      out.results = perRequestResults;
-    }
-
-    if (reportPath !== null) {
-      out.report = {
-        uri: `file://${reportPath}`,
-        hint: 'Click the URI to open the HTML report in your browser'
-      };
-    }
-
-    if (junitPath !== null) {
-      out.junitReport = { path: junitPath };
-    }
-
-    // Suggest assertion prompts when requests have no pm.test() coverage
-    if (noAssertionNames.size > 0) {
-      const uniqueTotal = Math.max(eligibleRequestCount, 1);
-      const noAssertCount = noAssertionNames.size;
-      const examples = Array.from(noAssertionNames).slice(0, 5);
-      out.noAssertionExamples = examples; // carried over to async record
-      const suiteName = suite.name;
-      if (noAssertCount / uniqueTotal > 0.5) {
-        out._suggestions = [
-          `${noAssertCount}/${uniqueTotal} requests have no pm.test() assertions. ` +
-          `Invoke the "review-collection" prompt (collection="${suiteName}") ` +
-          `for a full coverage analysis and to identify assertion gaps.`
-        ];
-      } else {
-        const exampleList = examples.map((n) => `"${n}"`).join(', ');
-        out._suggestions = [
-          `${noAssertCount} request(s) have no pm.test() assertions: ${exampleList}. ` +
-          `Invoke the "suggest-assertions" prompt (collection="${suiteName}") ` +
-          `to generate test coverage for them.`
-        ];
-      }
-    }
-
-    return out;
+      passed: totalPassed,
+      failed: totalFailed,
+      warned: totalWarned,
+      iterations,
+      concurrency,
+      include,
+      failedResults,
+      perRequestResults,
+      reportPath,
+      junitPath,
+      durationMs,
+      eligibleRequestCount,
+      noAssertionNames,
+    });
   }
 }
