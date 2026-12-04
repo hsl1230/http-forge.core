@@ -38,12 +38,10 @@ import {
   tryParseJson,
 } from './execution-helpers';
 import { resolveResultGrouping } from './result-grouping';
-
-type FlowState = {
-  vars: Record<string, unknown>;
-  lastResult?: ExecutionResult;
-  pendingRequestOverrides?: any;
-};
+import { toResponseContext, toStringHeaders } from './suite-node-context';
+import { warnOnCollectionVersionDrift } from './suite-drift-guard';
+import { SuiteRunState } from './suite-run-state';
+import { SuiteScriptRunner } from './suite-script-runner';
 
 type NodeExecutionOutcome = {
   /** `undefined` = continue, `null` = stop the run, string = pm.setNextRequest target. */
@@ -139,102 +137,23 @@ export class SuiteExecutor {
       throw new Error('Data-driven suite runs require concurrency 1');
     }
 
-    // Collection-version drift check: warn if any referenced collection's
-    // current version differs from the version pinned in the suite.
-    try {
-      const collectIds = new Set<string>();
-      const walk = (nodes: any[]) => {
-        for (const n of nodes || []) {
-          if (n && typeof n === 'object') {
-            if (n.type === 'request' && n.request?.collectionId) collectIds.add(String(n.request.collectionId));
-            if (Array.isArray(n.nodes)) walk(n.nodes);
-            if (Array.isArray(n.then)) walk(n.then);
-            if (Array.isArray(n.else)) walk(n.else);
-            if (Array.isArray(n.elseif)) n.elseif.forEach((b: any) => Array.isArray(b?.nodes) && walk(b.nodes));
-            if (Array.isArray(n.cases)) n.cases.forEach((c: any) => Array.isArray(c?.nodes) && walk(c.nodes));
-            if (Array.isArray(n.default) && typeof n.default !== 'string') walk(n.default);
-            if (Array.isArray(n.defaultNodes)) walk(n.defaultNodes);
-          }
-        }
-      };
-      walk(Array.isArray(suite.nodes) ? suite.nodes : []);
-      const pinned = (suite.collectionVersions && typeof suite.collectionVersions === 'object') ? suite.collectionVersions : {};
-      for (const cid of collectIds) {
-        const col = (container.collection as any)?.getCollection?.(cid) ?? (container.collection as any)?.getCollectionById?.(cid);
-        if (col && pinned[cid] && col.version && String(col.version) !== String(pinned[cid])) {
-          console.warn(`[http-forge] Suite "${suite.name}" pinned collection "${cid}" v${pinned[cid]} but current is v${col.version} — suite may be stale.`);
-        }
-      }
-    } catch {
-      // Non-fatal
-    }
-
-    const flowState: FlowState = {
-      vars: { ...variables }
-    };
+    const flowState = new SuiteRunState(variables);
 
     // Raw data-file row per iteration (Postman-compatible `pm.iterationData`).
     const iterationRows = new Map<number, Record<string, unknown>>();
 
+    const scriptRunner = new SuiteScriptRunner({
+      container,
+      suite,
+      suiteDir,
+      env,
+      iterations,
+      state: flowState,
+      getIterationRow: (i: number) => iterationRows.get(i) ?? {},
+    });
+
     // Progress denominator; assigned once the root graph is known.
     let estimatedTotalRequests = 0;
-
-    function normalizeScript(script: unknown): string | undefined {
-      if (typeof script === 'string') {
-        return script;
-      }
-
-      if (Array.isArray(script)) {
-        const lines = script.filter((part): part is string => typeof part === 'string');
-        return lines.join('\n');
-      }
-
-      return undefined;
-    }
-
-    function resolveNodeScriptSource(node: any): unknown {
-      if (!node || typeof node !== 'object') {
-        return undefined;
-      }
-
-      const ref = typeof node.scriptRef === 'string' ? node.scriptRef.trim() : '';
-      const explicitExternal = node.storage === 'external';
-
-      // Inline content takes precedence only in inline mode.
-      if (!explicitExternal && node.script !== undefined) {
-        return node.script;
-      }
-
-      // External script file: relative to scripts/ directory. Accepts
-      // "setup", "setup.js", "scripts/setup.js" — all resolve to scripts/setup.js.
-      if (ref && !ref.includes('{{') && suiteDir) {
-        const scriptName = ref.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^scripts\//, '').replace(/\.js$/, '') + '.js';
-        try {
-          const scriptPath = path.join(suiteDir, 'scripts', scriptName);
-          if (fs.existsSync(scriptPath)) {
-            return fs.readFileSync(scriptPath, 'utf-8');
-          }
-        } catch {
-          // Fall through to inline lookup
-        }
-      }
-
-      if (node.script !== undefined) {
-        return node.script;
-      }
-
-      // Inline library lookup (legacy scriptRef keys).
-      if (ref) {
-        const library = suite?.scripts;
-        if (library && typeof library === 'object') {
-          const lib = library as Record<string, unknown>;
-          const canonical = ref.replace(/\\/g, '/').replace(/^\.\//, '');
-          return lib[ref] ?? lib[canonical] ?? lib[canonical.replace(/^scripts\//, '').replace(/\.js$/, '')];
-        }
-      }
-
-      return undefined;
-    }
 
     function safeNodeName(node: any): string {
       return node?.name || node?.label || node?.id || 'flow-node';
@@ -324,120 +243,6 @@ export class SuiteExecutor {
 
       const value = evaluateExpression(expression, createExpressionContext(node, iter));
       return Boolean(value);
-    }
-
-    function toStringHeaders(headers: Record<string, string | string[]> | undefined): Record<string, string> {
-      if (!headers) {
-        return {};
-      }
-
-      const output: Record<string, string> = {};
-      for (const [key, value] of Object.entries(headers)) {
-        output[key] = Array.isArray(value) ? value.join('; ') : String(value);
-      }
-      return output;
-    }
-
-    function toResponseContext(result: ExecutionResult): ResponseContext {
-      return {
-        executedRequest: result.executedRequest,
-        status: result.response?.status ?? 0,
-        statusText: result.response?.statusText ?? '',
-        headers: toStringHeaders(result.response?.headers),
-        body: result.response?.body,
-        cookies: result.response?.cookies,
-        responseTime: result.duration,
-        responseSize: typeof result.response?.body === 'string' ? Buffer.byteLength(result.response.body, 'utf8') : 0
-      };
-    }
-
-    async function runNodeScript(
-      script: unknown,
-      node: any,
-      iter: number,
-      phase: 'pre' | 'post',
-      options?: { request?: ExecutionRequest; response?: ResponseContext }
-    ): Promise<{ modifiedRequest?: any; nextRequest?: string | null }> {
-      const sourceCode = normalizeScript(script);
-      if (!sourceCode || !sourceCode.trim()) {
-        return { modifiedRequest: undefined };
-      }
-
-      const resolvedEnv = container.environmentConfig.getResolvedEnvironment(env);
-      const initialGlobals = container.environmentConfig.getGlobalVariables();
-      const requestContext = {
-        url: options?.request?.url ?? flowState.lastResult?.executedRequest?.url ?? 'http://flow.local/node',
-        method: options?.request?.method ?? flowState.lastResult?.executedRequest?.method ?? 'GET',
-        headers: toStringHeaders(options?.request?.headers as Record<string, string | string[]> | undefined),
-        body: options?.request?.body ?? null,
-        params: options?.request?.params ?? {},
-        query: options?.request?.query ?? {}
-      };
-
-      const scriptContext: PreRequestScriptContext = {
-        request: requestContext,
-        variables: toStringRecord(flowState.vars as Record<string, unknown>),
-        environmentVariables: resolvedEnv?.variables || {},
-        globals: { ...initialGlobals },
-        iterationData: { ...(iterationRows.get(iter) ?? {}) },
-        environmentName: env,
-        info: {
-          eventName: phase === 'post' ? 'test' : 'prerequest',
-          requestName: safeNodeName(node),
-          requestId: String(node?.id ?? safeNodeName(node)),
-          collectionName: suite.name,
-          iteration: iter,
-          iterationCount: iterations
-        },
-        onEnvironmentChange: (action: 'set' | 'unset' | 'clear', key?: string, value?: string) => {
-          if (action === 'set' && key && value !== undefined) {
-            container.environmentConfig.setEnvironmentVariable(key, value, env);
-          } else if (action === 'unset' && key) {
-            container.environmentConfig.deleteEnvironmentVariable(key, env);
-          } else if (action === 'clear') {
-            container.environmentConfig.clearEnvironmentVariables(env);
-          }
-        },
-        onGlobalsChange: (action: 'set' | 'unset' | 'clear', key?: string, value?: string) => {
-          if (action === 'set' && key && value !== undefined) {
-            container.environmentConfig.setGlobalVariable(key, value);
-          } else if (action === 'unset' && key) {
-            container.environmentConfig.deleteGlobalVariable(key);
-          } else if (action === 'clear') {
-            container.environmentConfig.clearGlobalVariables();
-          }
-        }
-      };
-
-      const session = container.scriptExecutor.createRequestSession(scriptContext);
-      try {
-        if (phase === 'post' && options?.response) {
-          const postResult = await session.executePostResponse([{ code: sourceCode, filename: 'post-response.js' }], options.response);
-          const scriptVariables = postResult.nonGlobalVariables ?? postResult.modifiedVariables;
-          if (scriptVariables && typeof scriptVariables === 'object') {
-            // Replace the flow snapshot so unset/clear operations do not leave stale keys.
-            flowState.vars = { ...scriptVariables };
-          }
-          return { modifiedRequest: undefined, nextRequest: postResult.nextRequest };
-        } else {
-          const preResult = await session.executePreRequest([{ code: sourceCode, filename: 'pre-request.js' }]);
-          if (!preResult.success) {
-            throw new Error(preResult.error || 'Script execution failed');
-          }
-          const scriptVariables = preResult.nonGlobalVariables ?? preResult.modifiedVariables;
-          if (scriptVariables && typeof scriptVariables === 'object') {
-            // Replace the flow snapshot so unset/clear operations do not leave stale keys.
-            flowState.vars = { ...scriptVariables };
-          }
-          return { modifiedRequest: preResult.modifiedRequest, nextRequest: preResult.nextRequest };
-        }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new Error(`Suite ${phase}-script failed on node "${safeNodeName(node)}": ${message}`);
-      } finally {
-        session.dispose?.();
-      }
-      return { modifiedRequest: undefined };
     }
 
     function toFlatRequestRef(node: any): SuiteRequest | undefined {
@@ -777,12 +582,12 @@ export class SuiteExecutor {
       }
 
       if (type === 'script') {
-        const source = resolveNodeScriptSource(node);
+        const source = scriptRunner.resolveNodeScriptSource(node);
         const phase = node.phase === 'post' ? 'post' : 'pre';
         const options = phase === 'post' && flowState.lastResult
           ? { response: toResponseContext(flowState.lastResult), request: flowState.lastResult.executedRequest as any }
           : undefined;
-        const result = await runNodeScript(source, node, iter, phase, options);
+        const result = await scriptRunner.run(source, node, iter, phase, options);
         if (phase === 'pre' && result?.modifiedRequest) {
           flowState.pendingRequestOverrides = result.modifiedRequest;
         }
@@ -845,8 +650,8 @@ export class SuiteExecutor {
 
       if (type === 'for') {
         const maxIterations = Math.max(1, Math.min(10_000, Number(node.maxIterations ?? maxNodeLoopIterations)));
-        const initScript = normalizeScript(node.init);
-        const updateScript = normalizeScript(node.update);
+        const initScript = scriptRunner.normalizeScript(node.init);
+        const updateScript = scriptRunner.normalizeScript(node.update);
         // loopCondition is the canonical field; fall back to legacy condition field for old suites
         const conditionExpr = typeof (node as any).loopCondition === 'string' && (node as any).loopCondition.trim()
           ? (node as any).loopCondition
@@ -855,7 +660,7 @@ export class SuiteExecutor {
             : 'true';
 
         if (initScript) {
-          await runNodeScript(initScript, node, iter, 'pre');
+          await scriptRunner.run(initScript, node, iter, 'pre');
         }
 
         let count = 0;
@@ -874,7 +679,7 @@ export class SuiteExecutor {
           }
 
           if (updateScript) {
-            await runNodeScript(updateScript, node, iter, 'post');
+            await scriptRunner.run(updateScript, node, iter, 'post');
           }
         }
         return {};
