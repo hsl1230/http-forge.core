@@ -226,18 +226,14 @@ export class RequestExecutor {
             }))
             : folderScriptsChain;
 
-        const executor = new CollectionRequestExecutor(
+        const executor = this.createCollectionExecutor(
             httpService,
-            this.scriptExecutor,
             envConfigService,
             requestPreparer,
             environmentName,
-            this.cookieJar,
             effectiveCollectionScripts as any,
             folderChain as any,
-            undefined,
-            collection.name,
-            collection.auth
+            collection
         );
         executor.setCollectionVariables(collection.variables || {});
 
@@ -280,6 +276,35 @@ export class RequestExecutor {
                 local: result.modifiedVariables || {},
             },
         };
+    }
+
+    /**
+     * Factory for the canonical collection executor. Subclasses or callers that
+     * want to inject a pre-built executor (DI) can override this method; the
+     * default constructs one from the legacy facade's synthesized services.
+     */
+    protected createCollectionExecutor(
+        httpService: any,
+        envConfigService: any,
+        requestPreparer: any,
+        environmentName: string,
+        collectionScripts: any,
+        folderChain: any,
+        collection: UnifiedCollection
+    ): CollectionRequestExecutor {
+        return new CollectionRequestExecutor(
+            httpService,
+            this.scriptExecutor,
+            envConfigService,
+            requestPreparer,
+            environmentName,
+            this.cookieJar,
+            collectionScripts,
+            folderChain,
+            undefined,
+            collection.name,
+            collection.auth
+        );
     }
 
     /**

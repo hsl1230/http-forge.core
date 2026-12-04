@@ -61,7 +61,7 @@ Tracked refactors and design gaps. Not urgent; revisit deliberately.
 ### 10. `RequestExecutor` internally constructs `CollectionRequestExecutor`
 - After consolidating debt #1, `RequestExecutor.execute` builds an in-memory `IEnvironmentConfigService` adapter and a `RequestPreparer` and calls `new CollectionRequestExecutor(...)` directly, because `RequestExecutor` owns a legacy `ForgeEnv` rather than container-provided services.
 - **Target:** retire `RequestExecutor`/`ForgeContainer` in favour of `ServiceContainer` + `CollectionRequestExecutor`, or inject a factory via the constructor, so the legacy facade no longer news up its replacement.
-- **Status:** deferred — requires retiring `ForgeContainer` and migrating its callers (MCP `run_request`, container.executeRequest/executeSimple) to `ServiceContainer`. Large; do when container refactor is scoped.
+- **Status:** partially enabled — construction extracted into overridable `createCollectionExecutor(...)` factory method, allowing DI/subclass override. Full retirement deferred (requires migrating `ForgeContainer` callers).
 
 ## Fixed
 
