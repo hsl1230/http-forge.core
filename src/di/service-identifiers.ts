@@ -29,6 +29,7 @@ export const ServiceIdentifiers = {
     ScriptExecutor: Symbol.for('IScriptExecutor'),
     DataFileParser: Symbol.for('IDataFileParser'),
     CollectionRequestExecutor: Symbol.for('ICollectionRequestExecutor'),
+    CollectionRequestExecutorFactory: Symbol.for('ICollectionRequestExecutorFactory'),
 
     // Primitives
     WorkspaceFolder: Symbol.for('WorkspaceFolder'),

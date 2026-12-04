@@ -4,7 +4,7 @@
  * Single Responsibility: resolve the request, apply overrides, run it, and
  * update run counters/observers. Kept out of the flow executor.
  */
-import { CollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor';
+
 import type { ConsoleOutputCallback } from '../infrastructure/execution/collection-request-executor-interfaces';
 import { redactHeaders } from '../infrastructure/security/sensitive-data-redactor';
 import { isWarnedResult } from '../infrastructure/test-suite/assertion-status';
@@ -124,23 +124,19 @@ export class SuiteRequestRunner {
 
     const effectiveAuth = resolveInheritedAuth(request.auth, folderAuthChain, collectionAuth);
 
-    const executor = new CollectionRequestExecutor(
-      container.httpRequest,
-      container.scriptExecutor,
-      container.environmentConfig,
-      container.requestPreparer,
-      d.env,
-      d.cookieJar,
+    const executor = container.collectionRequestExecutorFactory.create({
+      environment: d.env,
       collectionScripts,
       folderScriptsChain,
-      d.onConsoleOutput,
       collectionName,
       collectionAuth,
-      iter,
-      d.iterations,
-      container.webSocketClient,
-      container.socketIoClient
-    );
+      onConsoleOutput: d.onConsoleOutput,
+      cookieJar: d.cookieJar,
+      iteration: iter,
+      iterationCount: d.iterations,
+      webSocketClient: container.webSocketClient,
+      socketIoClient: container.socketIoClient,
+    });
     executor.setIterationData({ ...(d.getIterationRow(iter) ?? {}) });
 
     const execReq = applyOverrides(toExecutionRequest({ ...request, auth: effectiveAuth }), {

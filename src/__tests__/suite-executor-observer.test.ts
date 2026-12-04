@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigService } from '../infrastructure/config/config-service';
 import { ScriptExecutor } from '../infrastructure/script/script-executor';
+import { CollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor';
 import type { CollectionRequest } from '../types/types';
 
 vi.mock('../runtime/node-bootstrap', () => ({
@@ -110,6 +111,23 @@ describe('SuiteExecutor observer and flow hooks', () => {
             const envVars: Record<string, string> = {};
             const collections = collectionsByWorkspace.get(workspaceFolder) ?? new Map<string, FakeCollection>();
 
+            const environmentConfig = {
+                getSelectedEnvironment: () => 'dev',
+                getResolvedEnvironment: () => ({ variables: { ...envVars } }),
+                setEnvironmentVariable: (key: string, value: string) => { envVars[key] = value; },
+                deleteEnvironmentVariable: (key: string) => { delete envVars[key]; },
+                clearEnvironmentVariables: () => {
+                    for (const key of Object.keys(envVars)) delete envVars[key];
+                },
+                getGlobalVariables: () => ({ ...globals }),
+                setGlobalVariable: (key: string, value: string) => { globals[key] = value; },
+                deleteGlobalVariable: (key: string) => { delete globals[key]; },
+                clearGlobalVariables: () => {
+                    for (const key of Object.keys(globals)) delete globals[key];
+                },
+                dispose: () => {},
+            };
+
             return {
                 testSuite: {
                     getSuite: async (id: string) => {
@@ -125,22 +143,7 @@ describe('SuiteExecutor observer and flow hooks', () => {
                         collections.get(collectionId)?.findRequest(collectionId, requestId),
                     dispose: () => {},
                 },
-                environmentConfig: {
-                    getSelectedEnvironment: () => 'dev',
-                    getResolvedEnvironment: () => ({ variables: { ...envVars } }),
-                    setEnvironmentVariable: (key: string, value: string) => { envVars[key] = value; },
-                    deleteEnvironmentVariable: (key: string) => { delete envVars[key]; },
-                    clearEnvironmentVariables: () => {
-                        for (const key of Object.keys(envVars)) delete envVars[key];
-                    },
-                    getGlobalVariables: () => ({ ...globals }),
-                    setGlobalVariable: (key: string, value: string) => { globals[key] = value; },
-                    deleteGlobalVariable: (key: string) => { delete globals[key]; },
-                    clearGlobalVariables: () => {
-                        for (const key of Object.keys(globals)) delete globals[key];
-                    },
-                    dispose: () => {},
-                },
+                environmentConfig,
                 scriptExecutor: new ScriptExecutor(),
                 httpRequest: fakeHttp,
                 requestPreparer: {
@@ -166,6 +169,42 @@ describe('SuiteExecutor observer and flow hooks', () => {
                 persistentCookieJar: {
                     setCookiesFromResponse: async () => {},
                     getCookieHeader: async () => undefined,
+                },
+                collectionRequestExecutorFactory: {
+                    create: (opts: any) => new CollectionRequestExecutor(
+                        fakeHttp,
+                        new ScriptExecutor(),
+                        environmentConfig,
+                        {
+                            prepareRequest: async (
+                                request: CollectionRequest,
+                                _environment: string,
+                                _resolvedEnv: unknown,
+                                variables: Record<string, unknown>
+                            ) => {
+                                capturedVariables.push({ ...variables });
+                                return {
+                                    url: request.url,
+                                    method: request.method,
+                                    headers: {},
+                                    body: { type: 'none', content: null },
+                                    params: {},
+                                    query: {},
+                                };
+                            },
+                        },
+                        opts.environment,
+                        opts.cookieJar,
+                        opts.collectionScripts,
+                        opts.folderScriptsChain,
+                        opts.onConsoleOutput,
+                        opts.collectionName,
+                        opts.collectionAuth,
+                        opts.iteration,
+                        opts.iterationCount,
+                        undefined,
+                        undefined
+                    ),
                 },
                 dispose: () => {},
             };

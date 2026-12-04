@@ -18,6 +18,7 @@ import { CookieService } from '../infrastructure/cookie/cookie-service';
 import { PersistentCookieJar } from '../infrastructure/cookie/persistent-cookie-jar';
 import { EnvironmentConfigService } from '../infrastructure/environment/environment-config-service';
 import { CollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor';
+import { CollectionRequestExecutorFactory } from '../infrastructure/execution/collection-request-executor-factory';
 import { RequestPreparer } from '../infrastructure/execution/request-preparer';
 import { GraphQLSchemaService } from '../infrastructure/graphql/graphql-schema-service';
 import { RequestHistoryService } from '../infrastructure/history/request-history-service';
@@ -44,6 +45,7 @@ import type { IOAuth2TokenManager } from '../infrastructure/auth/interfaces';
 import type { IConfigService } from '../infrastructure/config';
 import type { IAsyncCookieService } from '../infrastructure/cookie/interfaces';
 import type { ICollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor-interfaces';
+import type { ICollectionRequestExecutorFactory } from '../infrastructure/execution/collection-request-executor-factory';
 import type { IRequestPreparer } from '../infrastructure/execution/request-preparer-interfaces';
 import type { IGraphQLSchemaService } from '../infrastructure/graphql/graphql-schema-service';
 import type { IRequestHistoryService } from '../infrastructure/history/request-history-service-interfaces';
@@ -372,6 +374,23 @@ export function registerCoreServices(
             undefined,
             undefined,
             undefined,
+            c.resolve<IWebSocketClient>(ServiceIdentifiers.WebSocketClient),
+            c.resolve<ISocketIoClient>(ServiceIdentifiers.SocketIoClient)
+        )
+    );
+
+    // ========================================
+    // Collection Request Executor Factory (DI-friendly construction)
+    // ========================================
+
+    container.registerSingleton<ICollectionRequestExecutorFactory>(
+        ServiceIdentifiers.CollectionRequestExecutorFactory,
+        (c) => new CollectionRequestExecutorFactory(
+            c.resolve<IHttpRequestService>(ServiceIdentifiers.HttpRequest),
+            c.resolve<IScriptExecutor>(ServiceIdentifiers.ScriptExecutor),
+            c.resolve<IEnvironmentConfigService>(ServiceIdentifiers.EnvironmentConfig),
+            c.resolve<IRequestPreparer>(ServiceIdentifiers.RequestPreparer),
+            c.resolve<ICookieJar>(ServiceIdentifiers.PersistentCookieJar),
             c.resolve<IWebSocketClient>(ServiceIdentifiers.WebSocketClient),
             c.resolve<ISocketIoClient>(ServiceIdentifiers.SocketIoClient)
         )

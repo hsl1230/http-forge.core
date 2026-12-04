@@ -19,7 +19,7 @@
 import type { ServiceContainer } from '../di/service-container';
 import { buildCompositeSuite, buildCompositeSuiteId, materializeExternalContent, resolveSuiteDirectory } from '../infrastructure/test-suite/external-content';
 import { InMemoryCookieJar } from '../infrastructure/cookie/in-memory-cookie-jar';
-import { CollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor';
+
 import { JUnitReportGenerator } from '../infrastructure/test-suite/junit-report-generator';
 import { ResultStorageService } from '../infrastructure/test-suite/result-storage-service';
 import type { Collection } from '../types/collection';
@@ -172,23 +172,16 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
       variables: options.variables
     });
 
-    const executor = new CollectionRequestExecutor(
-      container.httpRequest,
-      container.scriptExecutor,
-      container.environmentConfig,
-      container.requestPreparer,
-      env,
-      new InMemoryCookieJar(),
-      collection.scripts,
-      found.folderScriptsChain,
-      undefined,
-      collection.name,
-      collection.auth,
-      undefined,
-      undefined,
-      container.webSocketClient,
-      container.socketIoClient
-    );
+    const executor = container.collectionRequestExecutorFactory.create({
+      environment: env,
+      collectionScripts: collection.scripts,
+      folderScriptsChain: found.folderScriptsChain,
+      collectionName: collection.name,
+      collectionAuth: collection.auth,
+      cookieJar: new InMemoryCookieJar(),
+      webSocketClient: container.webSocketClient,
+      socketIoClient: container.socketIoClient,
+    });
 
     const result: ExecutionResult = await executor.execute(execReq, toStringRecord(options.variables));
 
