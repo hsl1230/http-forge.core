@@ -157,7 +157,7 @@ interface AiDiagnosis {
 }
 
 /** Ask an LLM for a real failure diagnosis, returning null on any failure. */
-async function explainFailureWithAi(
+export async function explainFailureWithAi(
   provider: IAiProvider,
   result: Record<string, unknown>,
   businessContext?: string
@@ -200,7 +200,7 @@ async function explainFailureWithAi(
 }
 
 /** Rule-based assertion suggestions used when no AI provider is configured. */
-function buildHeuristicAssertions(
+export function buildHeuristicAssertions(
   foundReq: CollectionRequestItem,
   latestResult: Record<string, unknown> | undefined,
   maxSuggestions: number

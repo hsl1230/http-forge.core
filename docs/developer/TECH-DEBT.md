@@ -25,36 +25,43 @@ Tracked refactors and design gaps. Not urgent; revisit deliberately.
 
 ### 4. `mcp-handlers/ai.ts` is one file for all AI tools
 - **Target:** one handler file per tool, registered in `registry.ts` (Open/Closed).
+- **Status:** partially enabled — shared helpers (`suggestAssertionsWithAi`, `buildHeuristicAssertions`, `explainFailureWithAi`) are now exported so per-tool files can be created without duplicating logic. Full split deferred (18 handlers share module-private state). Covered by `__tests__/mcp-ai-handlers.test.ts`.
 
 ### 5. `collection-service.ts` mixes reader/writer/importer
 - Narrow `ICollectionReader`/`ICollectionLookup` exist; the facade still owns import/export/validation.
 - **Target:** facade delegating to importer/exporter/validator services.
+- **Status:** partially enabled — `copyDirRecursive` extracted to a module-level helper (`copyDirRecursiveImpl`) reusable by future importer/exporter services. Full facade split deferred (high risk, narrow interfaces already in use).
 
 ## Extension
 
 ### 6. `websocket-handler.ts` (~901 lines)
 - Connection, frames, inspector, reconnect, and persistence in one handler.
 - **Target:** split into connection/frame/inspector/reconnect handlers.
+- **Status:** deferred — extension side; requires VS Code integration test harness (current Jest mocks don't cover the full handler). Partial extraction is high-risk without coverage. Recommend adding handler-level tests first (debt #7 has same constraint).
 
 ### 7. `test-suite-panel.ts` (~747 lines)
 - UI, run orchestration, and export in one panel.
 - **Target:** `suite-run-controller`, `suite-renderer`, `suite-export-controller`.
+- **Status:** deferred — extension side; needs VS Code integration test harness.
 
 ### 8. `CommandContext` is a wide bag
 - Registrars receive the full container.
 - **Target:** narrow per-domain contexts (e.g. `TestSuiteCommandContext`).
+- **Status:** deferred — compile-time refactor; needs extension command tests to validate.
 
 ## Suite / Collection Drift
 
 ### 9. Auto-apply proposed suite updates
 - `propose_update` / `heal_assertions` exist in core/MCP; extension commands are info stubs.
 - **Target:** diff webview with per-assertion keep/replace and one-click apply.
+- **Status:** deferred — extension UI feature, not a refactor; needs dedicated webview tests.
 
 ## Core (continued)
 
 ### 10. `RequestExecutor` internally constructs `CollectionRequestExecutor`
 - After consolidating debt #1, `RequestExecutor.execute` builds an in-memory `IEnvironmentConfigService` adapter and a `RequestPreparer` and calls `new CollectionRequestExecutor(...)` directly, because `RequestExecutor` owns a legacy `ForgeEnv` rather than container-provided services.
 - **Target:** retire `RequestExecutor`/`ForgeContainer` in favour of `ServiceContainer` + `CollectionRequestExecutor`, or inject a factory via the constructor, so the legacy facade no longer news up its replacement.
+- **Status:** deferred — requires retiring `ForgeContainer` and migrating its callers (MCP `run_request`, container.executeRequest/executeSimple) to `ServiceContainer`. Large; do when container refactor is scoped.
 
 ## Fixed
 
