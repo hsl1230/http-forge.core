@@ -1,0 +1,125 @@
+/**
+ * MCP AI handler dispatch safety net.
+ *
+ * Exercises the `suggest_assertions` and `explain_failure` handlers end-to-end
+ * through the registry (no real LLM in the heuristic path; a fake provider
+ * covers the AI path) so the upcoming `mcp-handlers/ai.ts` refactor cannot
+ * silently break their contracts.
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import type { Collection, CollectionRequestItem } from '../types/collection';
+import type { IAiProvider } from '../infrastructure/ai/ai-provider';
+import type { McpDispatchServices, McpToolContext } from '../runtime/mcp-handlers/types';
+import { GENERIC_TOOL_NAMES } from '../runtime/mcp-tool-names';
+import { GENERIC_TOOL_REGISTRY } from '../runtime/mcp-handlers/registry';
+import { McpRunStore } from '../runtime/mcp-run-store';
+
+function makeCollection(): Collection {
+    const req: CollectionRequestItem = {
+        type: 'request',
+        id: 'r1',
+        name: 'Get User',
+        method: 'GET',
+        url: 'http://example.com/users/1',
+        headers: [],
+        query: [],
+        body: null,
+        scripts: {},
+    } as unknown as CollectionRequestItem;
+    return {
+        id: 'c1',
+        name: 'Demo Collection',
+        description: '',
+        items: [req],
+        version: 1,
+    } as unknown as Collection;
+}
+
+function makeServices(aiProvider?: IAiProvider): McpDispatchServices {
+    const col = makeCollection();
+    const req = (col.items[0] as CollectionRequestItem);
+    return {
+        collection: {
+            getAllCollections: () => [col],
+            getCollection: () => col,
+            findRequest: () => req,
+            getRequestDetail: () => req,
+            getCollectionVariables: () => ({}),
+        } as unknown as McpDispatchServices['collection'],
+        testSuite: {} as McpDispatchServices['testSuite'],
+        environmentConfig: {} as McpDispatchServices['environmentConfig'],
+        workspaceFolder: undefined,
+        aiProvider,
+    };
+}
+
+function makeContext(tool: string, args: Record<string, unknown>, aiProvider?: IAiProvider): McpToolContext {
+    const col = makeCollection();
+    return {
+        tool: tool as McpToolContext['tool'],
+        args,
+        services: makeServices(aiProvider),
+        runStore: new McpRunStore(),
+        callbacks: {
+            runRequest: async () => ({}),
+            runFolder: async () => ({}),
+            runCollection: async () => ({}),
+            runSuite: async () => ({}),
+        },
+        collections: [col],
+    };
+}
+
+describe('MCP AI handlers — suggest_assertions', () => {
+    it('heuristic path returns suggestions without an AI provider', async () => {
+        const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.suggestAssertions)!;
+        const ctx = makeContext(GENERIC_TOOL_NAMES.suggestAssertions, {
+            collection: 'Demo Collection',
+            request: 'Get User',
+        });
+        const result = await handler.handle(ctx) as { source: string; suggestions: unknown[]; request: string };
+        expect(result.request).toBe('Get User');
+        expect(result.source).toBe('heuristic');
+        expect(Array.isArray(result.suggestions)).toBe(true);
+    });
+
+    it('AI path is used when the provider returns valid JSON', async () => {
+        const provider: IAiProvider = {
+            complete: async () => JSON.stringify([{ snippet: 'pm.test("ok", () => pm.expect(true).to.be.true);', rationale: 'r' }]),
+        };
+        const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.suggestAssertions)!;
+        const ctx = makeContext(GENERIC_TOOL_NAMES.suggestAssertions, {
+            collection: 'Demo Collection',
+            request: 'Get User',
+        }, provider);
+        const result = await handler.handle(ctx) as { source: string; suggestions: unknown[] };
+        expect(result.source).toBe('ai');
+        expect(result.suggestions.length).toBeGreaterThan(0);
+    });
+
+    it('falls back to heuristics when the provider returns invalid JSON', async () => {
+        const provider: IAiProvider = { complete: async () => 'not json' };
+        const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.suggestAssertions)!;
+        const ctx = makeContext(GENERIC_TOOL_NAMES.suggestAssertions, {
+            collection: 'Demo Collection',
+            request: 'Get User',
+        }, provider);
+        const result = await handler.handle(ctx) as { source: string };
+        expect(result.source).toBe('heuristic');
+    });
+});
+
+describe('MCP AI handlers — explain_failure', () => {
+    it('returns a diagnosis without an AI provider', async () => {
+        const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.explainFailure)!;
+        const ctx = makeContext(GENERIC_TOOL_NAMES.explainFailure, {
+            collection: 'Demo Collection',
+            request: 'Get User',
+            responseStatus: 404,
+        });
+        const result = await handler.handle(ctx);
+        expect(result).toBeTruthy();
+    });
+});
