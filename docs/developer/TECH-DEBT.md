@@ -9,6 +9,7 @@ Tracked refactors and design gaps. Not urgent; revisit deliberately.
 - `CollectionRequestExecutor` is the multi-request adapter (folder script chains, auth inheritance, iteration data, WebSocket/Socket.IO) used by collection/suite runs.
 - Both duplicate environment seeding, pre/post script orchestration, and result assembly.
 - **Target:** make `CollectionRequestExecutor` delegate to a shared `IRequestPipeline`, or to `RequestExecutor` where possible.
+- **Status:** resolved — `RequestExecutor` now delegates to `CollectionRequestExecutor` (see Fixed). Transitional coupling tracked as item #10.
 
 ### 2. `suite-executor.ts` still contains orchestration (~369 lines)
 - Flow traversal, script execution, request execution, expression context, output formatting, and drift guard have been extracted.
@@ -47,7 +48,18 @@ Tracked refactors and design gaps. Not urgent; revisit deliberately.
 - `propose_update` / `heal_assertions` exist in core/MCP; extension commands are info stubs.
 - **Target:** diff webview with per-assertion keep/replace and one-click apply.
 
+## Core (continued)
+
+### 10. `RequestExecutor` internally constructs `CollectionRequestExecutor`
+- After consolidating debt #1, `RequestExecutor.execute` builds an in-memory `IEnvironmentConfigService` adapter and a `RequestPreparer` and calls `new CollectionRequestExecutor(...)` directly, because `RequestExecutor` owns a legacy `ForgeEnv` rather than container-provided services.
+- **Target:** retire `RequestExecutor`/`ForgeContainer` in favour of `ServiceContainer` + `CollectionRequestExecutor`, or inject a factory via the constructor, so the legacy facade no longer news up its replacement.
+
 ## Fixed
+
+### Request pipeline consolidation (2026-12-04)
+- `RequestExecutor.execute` now delegates to `CollectionRequestExecutor` (single canonical pipeline). `CollectionRequestExecutor` captures and returns `preScriptResult`/`postScriptResult`; `RequestExecutor` maps them back to `ScriptResult`.
+- Post-response order is now Postman-correct (request → folder → collection) in both paths; the prior collection → folder → request order is gone.
+- Covered by `__tests__/request-pipeline-parity.test.ts`.
 
 ### Composite runs now honor embedded suite requests (2026-12-04)
 - `buildCompositeSuite` now materializes each suite's embedded request copy (`<slug>/request.json` + `scripts/pre-request.js` / `post-response.js`) into the composite request nodes.

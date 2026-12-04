@@ -159,6 +159,8 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
         let prepared: PreparedRequest | null = null;
         let requestLocalWrites: Record<string, string> = {};
         let modifiedCollectionVariables: Record<string, string> = { ...this.collectionVariables };
+        let preScriptResult: unknown;
+        let postScriptResult: unknown;
 
         try {
             // Phase 1: Run pre-request scripts in shared session
@@ -174,6 +176,7 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
 
             if (preRequestScripts.length > 0) {
                 const preResult = await session.executePreRequest(preRequestScripts);
+                preScriptResult = preResult;
                 requestLocalWrites = preResult.requestLocalWrites || requestLocalWrites;
 
                 modifiedCollectionVariables = preResult.modifiedCollectionVariables || modifiedCollectionVariables;
@@ -356,7 +359,8 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
                 };
 
                 const postResult = await session.executePostResponse(postResponseScripts, responseContext);
-                assertions = postResult.testResults;
+                postScriptResult = postResult;
+                assertions = (postResult.testResults as unknown as TestAssertion[]) ?? [];
                 modifiedEnvironmentVariables = postResult.modifiedEnvironmentVariables || {};
                 requestLocalWrites = postResult.requestLocalWrites || requestLocalWrites;
 
@@ -409,7 +413,9 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
                 modifiedEnvironmentVariables,
                 modifiedCollectionVariables,
                 nextRequest,
-                visualizerData
+                visualizerData,
+                preScriptResult,
+                postScriptResult
             };
         } catch (error: any) {
             return this.handleError(request, prepared, error, startTime);

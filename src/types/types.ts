@@ -953,4 +953,8 @@ export interface ExecutionResult {
     nextRequest?: string | null;
     /** Postman-compatible: pm.visualizer.set(template, data) output */
     visualizerData?: { template: string; data?: any };
+    /** Pre-request script result (collection/folder/request chain) — populated by CollectionRequestExecutor. */
+    preScriptResult?: any;
+    /** Post-response script result (request/folder/collection chain) — populated by CollectionRequestExecutor. */
+    postScriptResult?: any;
 }

@@ -13,15 +13,18 @@ import {
     ScriptResult,
     UnifiedCollection,
     UnifiedFolder,
-    UnifiedRequest
+    UnifiedRequest,
+    RequestScripts
 } from '../../types/types';
 import { ForgeEnv, IForgeEnv } from '../environment/forge-env';
 import { HttpRequestService } from '../http/http-request-service';
 import { InterceptorChain } from '../http/interceptor-chain';
 import { IHttpRequestService } from '../http/interfaces';
-import { IRequestPreprocessor } from '../http/request-preprocessor';
+import { IRequestPreprocessor, RequestPreprocessor } from '../http/request-preprocessor';
 import { UrlBuilder } from '../http/url-builder';
-import { IScriptExecutor, PreRequestScriptContext, ScriptSource } from '../script/interfaces';
+import { RequestPreparer } from './request-preparer';
+import { CollectionRequestExecutor } from './collection-request-executor';
+import { IScriptExecutor, PreRequestScriptContext, PreRequestScriptResult, PostResponseScriptResult, ScriptSource } from '../script/interfaces';
 import { ScriptExecutor } from '../script/script-executor';
 import { parseResponseCookieDetails, requestScriptSources } from '../script/script-utils';
 
@@ -108,235 +111,201 @@ export class RequestExecutor {
             throw new Error('WebSocket requests are not supported by the HTTP request executor');
         }
         const startTime = Date.now();
-        
-        // 1. Get current environment variables
-        const environmentVariables = { ...this.forgeEnv.getAll() };
 
-        // Seed the Postman-compatible globals scope from the environment-agnostic
-        // global store so pm.globals.get() sees values set by earlier requests.
-        const initialGlobals = { ...this.forgeEnv.getGlobals() };
-        
-        // Track variable modifications
-        let localVariables: Record<string, string> = { ...(options.additionalVariables || {}) };
-        let currentEnvVars = { ...environmentVariables };
-        
-        // 2. Build initial HTTP request
-        let httpRequest = this.buildHttpRequest(request, options.overrides);
-        const scriptRequestBody = options.overrides?.body || request.body;
-        
-        // 3. Get script chains
+        // Delegate to CollectionRequestExecutor so there is a single execution
+        // pipeline (consolidation of debt #1). The result is mapped back to the
+        // legacy ExecuteResult shape for backward compatibility.
         const folderPath = this.findFolderPath(collection, request.id);
-        const scriptChain = this.buildScriptChain(request, collection, folderPath);
-        
-        // 4. Create script execution session using new ScriptExecutor (vm-based)
-        const preRequestContext: PreRequestScriptContext = {
-            request: {
-                url: httpRequest.url,
-                method: httpRequest.method,
-                headers: { ...httpRequest.headers },
-                body: scriptRequestBody ? (typeof scriptRequestBody === 'string'
-                    ? { type: 'raw' as const, content: scriptRequestBody }
-                    : scriptRequestBody) : undefined
+        const collectionScripts = collection.scripts;
+        const folderScriptsChain = (Array.isArray(folderPath) ? folderPath : []).map((f) => f.scripts).filter(Boolean) as RequestScripts[];
+
+        const environmentName = this.forgeEnv.getActiveEnvironment?.() || 'default';
+        const makeEnv = (extra?: Record<string, string>) =>
+            ForgeEnv.create({ ...this.forgeEnv.getAll(), ...(extra || {}) });
+
+        const envConfigService = {
+            getResolvedEnvironment: (name: string) => ({
+                name,
+                variables: { ...this.forgeEnv.getAll() },
+                headers: {},
+            }),
+            getGlobalVariables: () => ({ ...this.forgeEnv.getGlobals() }),
+            getSelectedEnvironment: () => environmentName,
+            setEnvironmentVariable: (key: string, value: unknown) => {
+                this.forgeEnv.set(key, String(value));
             },
-            variables: localVariables,
-            collectionVariables: collection.variables || {},
-            globals: { ...initialGlobals },
-            environmentVariables: currentEnvVars,
-            environmentName: this.forgeEnv.getActiveEnvironment?.() || undefined,
-            cookieJar: this.cookieJar,
-            info: {
-                eventName: 'prerequest',
-                requestName: request.name,
-                requestId: request.id,
-                collectionName: collection?.name
+            deleteEnvironmentVariable: (key: string) => {
+                this.forgeEnv.set(key, '');
             },
-            onEnvironmentChange: options.onEnvironmentChange,
-            onGlobalsChange: (action: 'set' | 'unset' | 'clear', key?: string, value?: string) => {
-                if (action === 'set' && key && value !== undefined) {
-                    this.forgeEnv.setGlobal(key, value);
-                } else if (action === 'unset' && key) {
-                    this.forgeEnv.unsetGlobal(key);
-                } else if (action === 'clear') {
-                    this.forgeEnv.clearGlobals();
+            clearEnvironmentVariables: () => {},
+            setGlobalVariable: (key: string, value: unknown) => {
+                this.forgeEnv.setGlobal(key, String(value));
+            },
+            deleteGlobalVariable: (key: string) => {
+                this.forgeEnv.unsetGlobal(key);
+            },
+            clearGlobalVariables: () => {
+                this.forgeEnv.clearGlobals();
+            },
+            getEnvironmentVariableLocals: () => ({}),
+            resolveVariables: (text: string) => this.forgeEnv.resolve(text),
+            resolveVariablesWithExtra: (text: string, extra: Record<string, string>) =>
+                makeEnv(extra).resolve(text),
+            resolveVariablesInObject: <T extends Record<string, any>>(obj: T) =>
+                this.forgeEnv.resolveObject(obj) as T,
+            resolveVariablesInObjectWithExtra: <T extends Record<string, any>>(obj: T, extra: Record<string, string>) =>
+                makeEnv(extra).resolveObject(obj) as T,
+            loadConfigs: () => {},
+        } as unknown as import('../../types/environment-config').IEnvironmentConfigService;
+
+        const httpService = new HttpRequestService(
+            new UrlBuilder(),
+            new InterceptorChain(),
+            this.httpClient
+        );
+        const requestPreparer = new RequestPreparer(
+            envConfigService,
+            httpService,
+            this.preprocessor || new RequestPreprocessor(),
+            undefined,
+            undefined,
+            undefined
+        );
+
+        const execRequest: import('../../types/types').ExecutionRequest = {
+            id: request.id,
+            name: request.name,
+            method: request.method,
+            url: request.url,
+            headers: (() => {
+                const r: Record<string, string> = {};
+                if (Array.isArray(request.headers)) {
+                    for (const h of request.headers) {
+                        if (h.enabled !== false) r[h.key] = h.value;
+                    }
                 }
-            }
+                if (options.overrides?.headers) {
+                    Object.assign(r, options.overrides.headers);
+                }
+                return r;
+            })(),
+            query: (() => {
+                const r: Record<string, string> = {};
+                if (Array.isArray(request.query)) {
+                    for (const q of request.query) {
+                        if (q.enabled !== false) r[q.key] = q.value;
+                    }
+                }
+                return r;
+            })(),
+            body: options.overrides?.body || request.body,
+            scripts: request.scripts,
+            auth: request.auth,
+            settings: request.settings,
         };
-        
-        const session = this.scriptExecutor.createRequestSession(preRequestContext);
-        
-        let preRequestResult: ScriptResult | undefined;
-        let postResponseResult: ScriptResult | undefined;
-        
-        try {
-            // 5. Execute pre-request scripts
-            if (!options.skipPreRequest && scriptChain.preRequest.length > 0) {
-                const preResult = await session.executePreRequest(scriptChain.preRequest);
-                
-                // Convert to ScriptResult format for backward compatibility
-                preRequestResult = {
-                    success: preResult.success,
-                    error: preResult.error,
-                    modifiedVariables: preResult.modifiedVariables,
-                    modifiedEnvironment: preResult.modifiedEnvironmentVariables,
-                    modifiedGlobals: preResult.modifiedGlobals,
-                    modifiedCollectionVariables: preResult.modifiedCollectionVariables,
-                    consoleOutput: preResult.consoleOutput,
-                    modifiedRequest: preResult.modifiedRequest ? {
-                        url: preResult.modifiedRequest.url,
-                        method: preResult.modifiedRequest.method,
-                        headers: preResult.modifiedRequest.headers,
-                        body: preResult.modifiedRequest.body?.content
-                    } : undefined
-                };
-                
-                // Apply script modifications
-                if (preResult.modifiedVariables) {
-                    localVariables = { ...localVariables, ...(preResult.nonGlobalVariables ?? preResult.modifiedVariables) };
-                }
-                if (preResult.modifiedEnvironmentVariables) {
-                    currentEnvVars = { ...currentEnvVars, ...preResult.modifiedEnvironmentVariables };
-                }
-                
-                // Apply request modifications from pre-request scripts
-                if (preResult.modifiedRequest) {
-                    const mr = preResult.modifiedRequest;
-                    if (mr.url) httpRequest.url = mr.url;
-                    if (mr.method) httpRequest.method = mr.method;
-                    if (mr.headers) httpRequest.headers = { ...httpRequest.headers, ...mr.headers };
-                    if (mr.body !== undefined) {
-                        httpRequest.body = mr.body?.content || mr.body;
-                    }
-                }
-                
-                // Check for script errors
-                if (!preResult.success) {
-                    throw new Error(`Pre-request script failed: ${preResult.error}`);
-                }
+        if (options.overrides?.url) execRequest.url = options.overrides.url;
+        if (options.overrides?.method) execRequest.method = options.overrides.method;
+
+        // Honour skip flags by stripping the corresponding script phases.
+        const reqScripts = { ...(request.scripts || {}) };
+        if (options.skipPreRequest) delete reqScripts.preRequest;
+        if (options.skipPostResponse) delete reqScripts.postResponse;
+        execRequest.scripts = reqScripts;
+
+        const skipCollection = options.skipPreRequest || options.skipPostResponse;
+        const effectiveCollectionScripts = skipCollection
+            ? {
+                preRequest: options.skipPreRequest ? undefined : collection.scripts?.preRequest,
+                postResponse: options.skipPostResponse ? undefined : collection.scripts?.postResponse,
             }
-            
-            // 6. Interpolate variables
-            const allVariables = {
-                ...currentEnvVars,
-                ...localVariables
-            };
-            
-            httpRequest = this.interpolateRequest(httpRequest, allVariables);
+            : collection.scripts;
+        const folderChain = skipCollection
+            ? folderScriptsChain.map((s) => ({
+                preRequest: options.skipPreRequest ? undefined : s?.preRequest,
+                postResponse: options.skipPostResponse ? undefined : s?.postResponse,
+            }))
+            : folderScriptsChain;
 
-            // GraphQL body encoding is deferred in buildHttpRequest so {{var}}
-            // placeholders are resolved on raw text first. Normalize GraphQL
-            // payload now (notably variables: "{...}" -> variables: {...}).
-            const effectiveBody = options.overrides?.body || request.body;
-            if (
-                this.preprocessor &&
-                effectiveBody &&
-                typeof effectiveBody !== 'string' &&
-                effectiveBody.type === 'graphql' &&
-                httpRequest.body !== undefined
-            ) {
-                const encoded = this.preprocessor.encodeBody({
-                    type: 'graphql',
-                    content: httpRequest.body
-                } as any);
+        const executor = new CollectionRequestExecutor(
+            httpService,
+            this.scriptExecutor,
+            envConfigService,
+            requestPreparer,
+            environmentName,
+            this.cookieJar,
+            effectiveCollectionScripts as any,
+            folderChain as any,
+            undefined,
+            collection.name,
+            collection.auth
+        );
+        executor.setCollectionVariables(collection.variables || {});
 
-                if (encoded !== null && encoded !== undefined) {
-                    httpRequest.body = typeof encoded === 'string' ? encoded : JSON.stringify(encoded);
+        const variables = { ...(options.additionalVariables || {}) };
+
+        const result = await executor.execute(execRequest, variables);
+
+        const finalRequest = result.executedRequest || execRequest;
+        return {
+            response: result.response,
+            preRequestResult: result.preScriptResult
+                ? {
+                    success: (result.preScriptResult as { success?: boolean }).success ?? true,
+                    error: (result.preScriptResult as { error?: string }).error,
+                    modifiedRequest: (result.preScriptResult as { modifiedRequest?: Partial<HttpRequest> }).modifiedRequest,
+                    modifiedVariables: (result.preScriptResult as { modifiedVariables?: Record<string, string>; nonGlobalVariables?: Record<string, string> }).modifiedVariables
+                        ?? (result.preScriptResult as { nonGlobalVariables?: Record<string, string> }).nonGlobalVariables,
+                    modifiedEnvironment: (result.preScriptResult as { modifiedEnvironmentVariables?: Record<string, string> }).modifiedEnvironmentVariables,
+                    modifiedGlobals: (result.preScriptResult as { modifiedGlobals?: Record<string, string> }).modifiedGlobals,
+                    modifiedCollectionVariables: (result.preScriptResult as { modifiedCollectionVariables?: Record<string, string> }).modifiedCollectionVariables,
+                    consoleOutput: (result.preScriptResult as { consoleOutput?: string[] }).consoleOutput,
                 }
-            }
-            
-            // 7. Execute HTTP request
-            if (scriptRequestBody && typeof scriptRequestBody === 'object' && scriptRequestBody.type === 'form-data' && Array.isArray(httpRequest.body)) {
-                const multipartBody = this.buildMultipartFormData({
-                    type: 'form-data',
-                    content: httpRequest.body
-                } as any);
-
-                if (multipartBody) {
-                    httpRequest.body = multipartBody;
-                }
-            }
-
-            const response = await this.httpClient.send(httpRequest);
-            
-            // 8. Execute post-response scripts (using same session for shared context)
-            if (!options.skipPostResponse && scriptChain.postResponse.length > 0) {
-                const postResult = await session.executePostResponse(scriptChain.postResponse, {
-                    status: response.status,
-                    statusText: response.statusText,
-                    headers: response.headers as Record<string, string>,
-                    body: response.body,
-                    cookies: parseResponseCookieDetails(
-                        response.headers,
-                        response.cookies,
-                        httpRequest.url
-                    ),
-                    responseTime: response.time,
-                    responseSize: response.size,
-                    executedRequest: {
-                        url: httpRequest.url,
-                        method: httpRequest.method,
-                        headers: httpRequest.headers || {},
-                        body: httpRequest.body
-                            ? (typeof httpRequest.body === 'string'
-                                ? { type: 'raw' as const, content: httpRequest.body }
-                                : httpRequest.body)
-                            : { type: 'none' as const, content: '' },
-                        params: {},
-                        query: {}
-                    }
-                });
-                
-                // Convert to ScriptResult format for backward compatibility
-                postResponseResult = {
+                : undefined,
+            postResponseResult: result.postScriptResult
+                ? {
                     success: true,
-                    assertions: postResult.testResults,
-                    consoleOutput: postResult.consoleOutput,
-                    modifiedEnvironment: postResult.modifiedEnvironmentVariables
-                };
-                
-                // Apply script modifications
-                if (postResult.modifiedEnvironmentVariables) {
-                    currentEnvVars = { ...currentEnvVars, ...postResult.modifiedEnvironmentVariables };
+                    assertions: (result.postScriptResult as { testResults?: unknown[] }).testResults as any,
+                    consoleOutput: (result.postScriptResult as { consoleOutput?: string[] }).consoleOutput,
+                    modifiedVariables: (result.postScriptResult as { modifiedVariables?: Record<string, string>; nonGlobalVariables?: Record<string, string> }).modifiedVariables
+                        ?? (result.postScriptResult as { nonGlobalVariables?: Record<string, string> }).nonGlobalVariables,
+                    modifiedEnvironment: (result.postScriptResult as { modifiedEnvironmentVariables?: Record<string, string> }).modifiedEnvironmentVariables,
+                    modifiedGlobals: (result.postScriptResult as { modifiedGlobals?: Record<string, string> }).modifiedGlobals,
+                    modifiedCollectionVariables: (result.postScriptResult as { modifiedCollectionVariables?: Record<string, string> }).modifiedCollectionVariables,
                 }
-            }
-            
-            return {
-                response,
-                preRequestResult,
-                postResponseResult,
-                totalTime: Date.now() - startTime,
-                finalRequest: httpRequest,
-                variables: {
-                    environment: currentEnvVars,
-                    local: localVariables
-                }
-            };
-        } finally {
-            // Clean up session
-            session.dispose?.();
-        }
+                : undefined,
+            totalTime: result.duration,
+            finalRequest: finalRequest as any,
+            variables: {
+                environment: result.modifiedEnvironmentVariables || {},
+                local: result.modifiedVariables || {},
+            },
+        };
     }
-    
+
     /**
      * Execute a simple request without collection context
      */
     async executeSimple(
         request: HttpRequest,
-        options: { 
+        options: {
             variables?: Record<string, string>;
             timeout?: number;
         } = {}
     ): Promise<HttpResponse> {
-        let finalRequest = request;
-        // Use forgeEnv variables merged with any provided variables
         const variables = { ...this.forgeEnv.getAll(), ...(options.variables || {}) };
-        finalRequest = this.interpolateRequest(request, variables);
-        
+        const env = ForgeEnv.create(variables);
+        let finalRequest: HttpRequest = {
+            ...request,
+            url: env.resolvePath(request.url),
+            headers: env.resolveObject(request.headers || {}),
+            body: typeof request.body === 'string' ? env.resolve(request.body) : request.body,
+        };
         if (options.timeout) {
             finalRequest = { ...finalRequest, timeout: options.timeout };
         }
         return this.httpClient.send(finalRequest);
     }
-    
+
     /**
      * Build HttpRequest from UnifiedRequest
      */
