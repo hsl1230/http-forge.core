@@ -21,6 +21,7 @@ Tracked refactors and design gaps. Not urgent; revisit deliberately.
 - Tool names and input schemas were extracted (`mcp-tool-names.ts`, `mcp-input-schemas.ts`).
 - Per-tool output/definition builders remain in the main file.
 - **Target:** split by domain (execution, collection, suite, discovery, ai, docs).
+- **Status:** partially resolved — AI-native tool definitions extracted into `mcp-ai-tool-schemas.ts` (buildAiTools). Remaining domains can follow the same pattern. Covered by `__tests__/mcp-tool-contract.test.ts`.
 
 ### 4. `mcp-handlers/ai.ts` is one file for all AI tools
 - **Target:** one handler file per tool, registered in `registry.ts` (Open/Closed).
