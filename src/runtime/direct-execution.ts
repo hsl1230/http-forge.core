@@ -17,7 +17,7 @@
  */
 
 import type { ServiceContainer } from '../di/service-container';
-import { buildCompositeSuiteId, materializeExternalContent, resolveSuiteDirectory } from '../infrastructure/test-suite/external-content';
+import { buildCompositeSuite, buildCompositeSuiteId, materializeExternalContent, resolveSuiteDirectory } from '../infrastructure/test-suite/external-content';
 import { InMemoryCookieJar } from '../infrastructure/cookie/in-memory-cookie-jar';
 import { CollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor';
 import { JUnitReportGenerator } from '../infrastructure/test-suite/junit-report-generator';
@@ -402,32 +402,21 @@ export async function runSuites(options: RunSuitesOptions): Promise<unknown> {
     }
 
     // Build composite suite: one block node per suite
-    const compositeSuite: TestSuite = {
-        id: buildCompositeSuiteId(suites.map((suite) => suite.id)),
-        name: options.name ?? suites.map(s => s.name).join(' + '),
-        nodes: suites.map(suite => ({
-            type: 'block' as const,
-            name: suite.name,
-            nodes: materializeExternalContent(
-                (suite.nodes ?? []) as any[],
-                resolveSuiteDirectory(suitesDir, suite),
-                suite.scripts
-            ),
-            enabled: true,
-        })),
-        config: {
-            iterations: options.iterations ?? 1,
-            delayBetweenRequests: options.delay ?? 0,
-            stopOnError: options.stopOnError ?? false,
-            readFromSharedSession: false,
-            writeToSharedSession: false,
-            loadPersistedEnvironmentValues: false,
-            usePersistentCookieJar: false,
-        },
-        isTemporary: true,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-    };
+    const compositeSuite: TestSuite = buildCompositeSuite(
+        suites,
+        options.name ?? suites.map(s => s.name).join(' + '),
+        suitesDir
+    );
+    // apply runtime config overrides
+    compositeSuite.config = {
+        iterations: options.iterations ?? 1,
+        delayBetweenRequests: options.delay ?? 0,
+        stopOnError: options.stopOnError ?? false,
+        readFromSharedSession: false,
+        writeToSharedSession: false,
+        loadPersistedEnvironmentValues: false,
+        usePersistentCookieJar: false,
+    } as any;
 
     return new SuiteExecutor(container).execute(compositeSuite, {
         environment: options.environment,

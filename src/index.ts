@@ -405,7 +405,7 @@ export type {
 // ============================================================
 // Test Suite - Test suite management
 // ============================================================
-export { buildCompositeSuiteId, materializeExternalContent, persistExternalContent, resolveSuiteDirectory } from './infrastructure/test-suite/external-content';
+export { buildCompositeSuite, buildCompositeSuiteId, materializeExternalContent, persistExternalContent, resolveSuiteDirectory } from './infrastructure/test-suite/external-content';
 export { HtmlReportGenerator } from './infrastructure/test-suite/html-report-generator';
 export type {
     ErrorSummary, IStatisticsService, ITestSuiteService,

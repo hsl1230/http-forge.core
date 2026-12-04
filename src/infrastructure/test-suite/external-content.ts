@@ -32,6 +32,48 @@ export function resolveSuiteDirectory(
  * of suites. The id is derived from the sorted suite ids so the same
  * combination always reuses the same run-history directory.
  */
+export function buildCompositeSuite(
+    suites: TestSuite[],
+    name: string,
+    suitesDir?: string
+): TestSuite {
+    return {
+        id: buildCompositeSuiteId(suites.map((suite) => suite.id)),
+        name,
+        nodes: suites.map((suite) => ({
+            type: 'block' as const,
+            name: suite.name,
+            nodes: [
+                {
+                    type: 'script' as any,
+                    name: 'Isolate: reset shared state',
+                    phase: 'pre' as any,
+                    script: ['pm.variables.clear();', 'pm.cookies.clear();'],
+                    enabled: true,
+                },
+                ...materializeExternalContent(
+                    (suite.nodes ?? []) as any[],
+                    resolveSuiteDirectory(suitesDir, suite),
+                    suite.scripts
+                ),
+            ],
+            enabled: true,
+        })),
+        config: {
+            iterations: 1,
+            delayBetweenRequests: 0,
+            stopOnError: false,
+            readFromSharedSession: false,
+            writeToSharedSession: false,
+            loadPersistedEnvironmentValues: false,
+            usePersistentCookieJar: false,
+        } as any,
+        isTemporary: true,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+    };
+}
+
 export function buildCompositeSuiteId(suiteIds: readonly string[]): string {
     const sorted = [...new Set(suiteIds.map((id) => String(id).trim()).filter(Boolean))]
         .sort();
