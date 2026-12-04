@@ -9,15 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `SuiteRunOrchestrator` extracted from `SuiteExecutor` for improved control flow and modularity.
-- `CollectionRequestExecutorFactory` and service-container registration for dependency-injected executor creation.
-- AI MCP tool schemas extracted into `mcp-ai-tool-schemas.ts`, with shared `enumProp` helper support.
-- Standalone `copyDirRecursive` implementation and exported AI helper functions.
+- Suite flow execution and request handling.
+- SuiteRunState, SuiteScriptRunner, SuiteRunOrchestrator, SuiteFlowRunner, SuiteNodeContext, SuiteNodeUtils, SuiteExpressionContext, SuiteRequestRunner, SuiteRunOutput, and SuiteDriftGuard modules.
+- MCP tool input schemas, tool name constants, AI tool schemas, and schema helper functions.
+- CollectionRequestExecutorFactory and factory-based executor creation.
+- Embedded request support in composite suite runs.
+- End-to-end tests for MCP AI handlers, tool contracts, request pipeline parity, and suite execution.
+- Request pipeline parity tests and suite execution e2e tests.
 - `toExecutionRequest` exported from runtime execution helpers.
+- Standalone `copyDirRecursive` implementation and exported AI helper functions.
 
 ### Changed
 
 - `SuiteExecutor` now delegates request execution flow to `SuiteRunOrchestrator`.
+- Request execution consolidated by delegating to `CollectionRequestExecutor` and capturing script results.
 - `CollectionRequestExecutorFactory` is used by `SuiteRequestRunner`, direct execution, and collection service paths.
 - `RequestExecutor` supports injected `httpRequestService` and `requestPreparer` dependencies.
 - `ForgeContainer` and `container.ts` removed from the public API; consumers use `ServiceContainer` + `createNodeContainer`.
