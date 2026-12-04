@@ -74,26 +74,38 @@ export interface ExecuteResult {
  */
 export class RequestExecutor {
     private scriptExecutor: IScriptExecutor;
+    private readonly httpRequestService: IHttpRequestService;
     
     constructor(
         private readonly httpClient: IHttpClient,
         private readonly forgeEnv: IForgeEnv,
         private readonly cookieJar?: any,  // ICookieJar - optional for cookie support in scripts
         private readonly preprocessor?: IRequestPreprocessor,
-        options?: { forgeRoot?: string; scriptExecutor?: IScriptExecutor; scriptScope?: 'shared' | 'isolated'; scriptTimeout?: number }
+        options?: {
+            forgeRoot?: string;
+            scriptExecutor?: IScriptExecutor;
+            /** Injected HTTP request service (DI). Falls back to constructing one from httpClient. */
+            httpRequestService?: IHttpRequestService;
+            /** Injected request preparer (DI). Falls back to constructing one internally. */
+            requestPreparer?: any;
+            scriptScope?: 'shared' | 'isolated';
+            scriptTimeout?: number;
+        }
     ) {
+        // Resolve the HTTP request service (injected via DI, or constructed as fallback)
+        const httpRequestService: IHttpRequestService = options?.httpRequestService ?? new HttpRequestService(
+            new UrlBuilder(),
+            new InterceptorChain(),
+            httpClient
+        );
+        this.httpRequestService = httpRequestService;
+
         if (options?.scriptExecutor) {
             this.scriptExecutor = options.scriptExecutor;
         } else {
             const modulePaths = options?.forgeRoot
                 ? [require('path').join(options.forgeRoot, 'modules')]
                 : [];
-            // Wrap httpClient in HttpRequestService for script execution
-            const httpRequestService: IHttpRequestService = new HttpRequestService(
-                new UrlBuilder(),
-                new InterceptorChain(),
-                httpClient
-            );
             this.scriptExecutor = new ScriptExecutor(httpRequestService, modulePaths, undefined, options?.scriptScope ?? 'shared', options?.scriptTimeout ?? 5000);
         }
     }
@@ -158,11 +170,7 @@ export class RequestExecutor {
             loadConfigs: () => {},
         } as unknown as import('../../types/environment-config').IEnvironmentConfigService;
 
-        const httpService = new HttpRequestService(
-            new UrlBuilder(),
-            new InterceptorChain(),
-            this.httpClient
-        );
+        const httpService = this.httpRequestService;
         const requestPreparer = new RequestPreparer(
             envConfigService,
             httpService,

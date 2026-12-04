@@ -61,7 +61,7 @@ Tracked refactors and design gaps. Not urgent; revisit deliberately.
 ### 10. `RequestExecutor` internally constructs `CollectionRequestExecutor`
 - After consolidating debt #1, `RequestExecutor.execute` builds an in-memory `IEnvironmentConfigService` adapter and a `RequestPreparer` and calls `new CollectionRequestExecutor(...)` directly, because `RequestExecutor` owns a legacy `ForgeEnv` rather than container-provided services.
 - **Target:** retire `RequestExecutor`/`ForgeContainer` in favour of `ServiceContainer` + `CollectionRequestExecutor`, or inject a factory via the constructor, so the legacy facade no longer news up its replacement.
-- **Status:** substantially resolved — added `ICollectionRequestExecutorFactory` + `CollectionRequestExecutorFactory` registered in `ServiceContainer`/`core-bootstrap`; `SuiteRequestRunner`, `direct-execution`, and the extension `request-execution-handler` now obtain executors via `container.collectionRequestExecutorFactory.create(...)` instead of `new`. `RequestExecutor` retains the overridable factory for the legacy `ForgeContainer` path. Covered by parity + suite e2e tests.
+- **Status:** resolved — `ForgeContainer` (and `container.ts`) removed from `@http-forge/core` public API. Consumers use `ServiceContainer` + `createNodeContainer`. `RequestExecutor` remains exported as a legacy facade but is no longer backed by `ForgeContainer`. Covered by parity + suite e2e tests.
 
 ## Fixed
 

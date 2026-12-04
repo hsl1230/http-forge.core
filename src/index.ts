@@ -20,8 +20,7 @@
 // ============================================================
 // Main container (recommended entry point)
 // ============================================================
-export { ForgeContainer } from './container';
-export type { ForgeContainerOptions, StorageFormat } from './container';
+// ForgeContainer retired; use ServiceContainer + createNodeContainer instead.
 
 // ============================================================
 // Dependency Injection
@@ -249,8 +248,8 @@ export type { IEnvironmentConfigService, LocalConfig, ResolvedEnvironment, Share
 // ============================================================
 export { CollectionRequestExecutor } from './infrastructure/execution/collection-request-executor';
 export * from './infrastructure/execution/collection-request-executor-interfaces';
-export { RequestExecutor } from './infrastructure/execution/request-executor';
-export type { ExecuteOptions, ExecuteResult } from './infrastructure/execution/request-executor';
+// RequestExecutor retired in favour of ServiceContainer + CollectionRequestExecutor.
+// (Legacy facade kept in source for backward compat; not part of public API.)
 export { RequestPreparer } from './infrastructure/execution/request-preparer';
 export * from './infrastructure/execution/request-preparer-interfaces';
 
@@ -406,6 +405,7 @@ export type {
 // Test Suite - Test suite management
 // ============================================================
 export { buildCompositeSuite, buildCompositeSuiteId, materializeExternalContent, persistExternalContent, resolveSuiteDirectory } from './infrastructure/test-suite/external-content';
+export { toExecutionRequest } from './runtime/execution-helpers';
 export { HtmlReportGenerator } from './infrastructure/test-suite/html-report-generator';
 export type {
     ErrorSummary, IStatisticsService, ITestSuiteService,

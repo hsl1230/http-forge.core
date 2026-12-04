@@ -5,6 +5,26 @@ All notable changes to @http-forge/core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.1.5 - 2026-12-04
+
+### Added
+
+- `SuiteRunOrchestrator` extracted from `SuiteExecutor` for improved control flow and modularity.
+- `CollectionRequestExecutorFactory` and service-container registration for dependency-injected executor creation.
+- AI MCP tool schemas extracted into `mcp-ai-tool-schemas.ts`, with shared `enumProp` helper support.
+- Standalone `copyDirRecursive` implementation and exported AI helper functions.
+- `toExecutionRequest` exported from runtime execution helpers.
+
+### Changed
+
+- `SuiteExecutor` now delegates request execution flow to `SuiteRunOrchestrator`.
+- `CollectionRequestExecutorFactory` is used by `SuiteRequestRunner`, direct execution, and collection service paths.
+- `RequestExecutor` supports injected `httpRequestService` and `requestPreparer` dependencies.
+- `ForgeContainer` and `container.ts` removed from the public API; consumers use `ServiceContainer` + `createNodeContainer`.
+- `RequestExecutor` is no longer exported as a public facade.
+- TECH-DEBT #10 marked resolved.
+- Version bump to 1.1.5.
+
 ## 1.1.4 - 2026-12-03
 
 ### Added

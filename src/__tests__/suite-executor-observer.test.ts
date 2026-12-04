@@ -75,7 +75,7 @@ describe('SuiteExecutor observer and flow hooks', () => {
     let executedUrls: string[];
     let capturedVariables: Record<string, unknown>[];
     let consoleBatches: Array<{ output: string[]; phase: string }>;
-    let fakeHttp: { execute: (options: any) => Promise<any> };
+    let fakeHttp: { buildUrl: (url: string) => string; execute: (options: any) => Promise<any> };
 
     afterEach(() => {
         for (const workspace of workspaces) {
@@ -93,6 +93,7 @@ describe('SuiteExecutor observer and flow hooks', () => {
         consoleBatches = [];
 
         fakeHttp = {
+            buildUrl: (url: string) => url,
             execute: async (options: any) => {
                 executedUrls.push(options.url);
                 return {
