@@ -254,117 +254,67 @@ export class SuiteExecutor {
       iterations
     });
 
-    /**
-     * Run one full iteration of the suite sequentially.
-     * Each virtual user runs the complete request flow in order so that
-     * inter-request dependencies (e.g. login → token → protected call) are
-     * preserved. Concurrency means N independent VUs running in parallel, NOT
-     * requests within a single flow running in parallel.
-     */
-    async function runIteration(iter: number): Promise<NodeExecutionOutcome> {
-      const row = dataRows.length > 0
-        ? dataRows[(iter - 1) % dataRows.length]
-        : {};
-      iterationRows.set(iter, { ...row });
-      if (Object.keys(row).length > 0) {
-        flowState.vars = { ...flowState.vars, ...row };
-      }
-      return flowRunner.executeNodes(iter, rootNodes);
-    }
+    const { SuiteRunOrchestrator } = await import('./suite-run-orchestrator');
 
-    const toDurationStats = (): SuiteRunDurationStats | null => {
-      const stats = resultStorage.getCurrentStats()?.stats;
-      if (!stats) {
-        return null;
-      }
-      return {
-        min: stats.minDuration,
-        max: stats.maxDuration,
-        avg: stats.avgDuration,
-        p50: stats.p50 ?? null,
-        p95: stats.p95 ?? null,
-        p99: stats.p99 ?? null,
-      };
-    };
+    const orchestrator = new SuiteRunOrchestrator({
+      container,
+      suite,
+      source,
+      env,
+      iterations,
+      concurrency,
+      delayMs,
+      stopOnError,
+      filter,
+      include,
+      reporters,
+      variables,
+      observer,
+      abortSignal,
+      onConsoleOutput,
+      dataRows,
+      maxNodeLoopIterations,
+      suiteDir,
+      requestResolver,
+      rootNodes,
+      eligibleRequestCount,
+      estimatedTotalRequests,
+      flowState,
+      iterationRows,
+      scriptRunner,
+      requestRunner,
+      flowRunner,
+      resultStorage,
+      cookieJar,
+      abortCtrl,
+      runCounters,
+      runId,
+      safeNodeName,
+      evaluateNodeCondition,
+      createExpressionContext,
+    });
 
-    let status: 'completed' | 'aborted' | 'error' = 'completed';
-    let runError: string | undefined;
-    let reportPath: string | null = null;
-
-    try {
-      // Run iterations in concurrent batches of size `concurrency`.
-      // Each iteration is a complete sequential run of the full request flow,
-      // so inter-request dependencies (login → token → protected call) are
-      // always respected within an iteration.
-      for (let batchStart = 1; batchStart <= iterations; batchStart += concurrency) {
-        if (abortCtrl.signal.aborted) break;
-        const batchEnd = Math.min(batchStart + concurrency - 1, iterations);
-        const batch = Array.from({ length: batchEnd - batchStart + 1 }, (_, i) => batchStart + i);
-        const outcomes = await Promise.all(batch.map(runIteration));
-        const jumped = outcomes.find(outcome => outcome.jumpTo !== undefined);
-        if (jumped) {
-          if (typeof jumped.jumpTo === 'string') {
-            observer?.onLog?.('warn', `pm.setNextRequest target "${jumped.jumpTo}" was not found; stopping run`);
-          }
-          break;
-        }
-      }
-      status = abortCtrl.signal.aborted ? 'aborted' : 'completed';
-    } catch (err) {
-      status = 'error';
-      runError = err instanceof Error ? err.message : String(err);
-      throw err;
-    } finally {
-      externalAbort?.removeEventListener('abort', onExternalAbort);
-      reportPath = await resultStorage.finalizeRun(status, generateReports);
-      const durationStats = toDurationStats();
-      observer?.onRunFinish?.({
-        runId,
-        suiteId: suite.id,
-        status,
-        summary: {
-          total: totalPassed + totalWarned + totalFailed,
-          passed: totalPassed,
-          failed: totalFailed,
-          warned: totalWarned,
-          skipped: totalSkipped,
-          allPassed: totalFailed === 0,
-          ...(durationStats ? { durationMs: durationStats } : {})
-        },
-        reportPath,
-        ...(runError ? { error: runError } : {})
-      });
-    }
-
-    let junitPath: string | null = null;
-    if (wantJUnit) {
-      try {
-        junitPath = await new JUnitReportGenerator(resultStorage.getBasePath()).generate(suite.id, runId);
-      } catch (e) {
-        console.warn('[direct-execution] JUnit report generation failed:', e);
-      }
-    }
+    const outcome = await orchestrator.run();
 
     const summaryKey = source === 'collection' ? 'collection' : 'suite';
-    const durationMs = toDurationStats();
 
     return buildSuiteRunOutput({
       suiteName: suite.name,
       summaryKey,
       environment: env,
-      passed: totalPassed,
-      failed: totalFailed,
-      warned: totalWarned,
+      passed: runCounters.passed,
+      failed: runCounters.failed,
+      warned: runCounters.warned,
       iterations,
       concurrency,
       include,
-      failedResults,
-      perRequestResults,
-      reportPath,
-      junitPath,
-      durationMs,
+      failedResults: runCounters.failedResults as object[],
+      perRequestResults: runCounters.perRequestResults as object[],
+      reportPath: outcome.reportPath,
+      junitPath: outcome.junitPath,
+      durationMs: outcome.durationMs,
       eligibleRequestCount,
-      noAssertionNames,
+      noAssertionNames: runCounters.noAssertionNames,
     });
   }
 }

@@ -15,6 +15,7 @@ Tracked refactors and design gaps. Not urgent; revisit deliberately.
 - Flow traversal, script execution, request execution, expression context, output formatting, and drift guard have been extracted.
 - Remaining: `runIteration`, concurrency batches, result-storage setup, observer wiring, JUnit/report finalization.
 - **Target:** extract `SuiteRunOrchestrator` / `SuiteRunReporter` if the file grows again.
+- **Status:** resolved — batch loop, abort wiring, finalization, JUnit generation, and observer finish moved to `suite-run-orchestrator.ts`. Covered by `__tests__/suite-execution-e2e.test.ts`.
 
 ### 3. `mcp-tool-schemas.ts` still large
 - Tool names and input schemas were extracted (`mcp-tool-names.ts`, `mcp-input-schemas.ts`).
