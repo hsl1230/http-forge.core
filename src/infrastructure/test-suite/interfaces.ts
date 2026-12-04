@@ -4,6 +4,8 @@
  * Defines data structures for Test Suite functionality
  */
 
+import type { CollectionRequest } from '../../types/types';
+
 /**
  * Request reference within a Test Suite
  * References a request from a Collection with an optional embedded snapshot.
@@ -26,6 +28,11 @@ export interface SuiteRequest {
     enabled?: boolean;
     /** Optional description of what this request does in the suite */
     description?: string;
+    /**
+     * Runtime-only resolved copy of the suite's embedded request (including
+     * its scripts). Populated by `buildCompositeSuite`; never persisted.
+     */
+    embeddedRequest?: CollectionRequest;
 }
 
 /**

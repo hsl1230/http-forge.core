@@ -11,6 +11,7 @@
 import * as fs from 'fs';
 import * as crypto from 'crypto';
 import * as path from 'path';
+import { loadEmbeddedRequest } from './embedded-request';
 import type { TestSuite } from './interfaces';
 
 /**
@@ -40,25 +41,31 @@ export function buildCompositeSuite(
     return {
         id: buildCompositeSuiteId(suites.map((suite) => suite.id)),
         name,
-        nodes: suites.map((suite) => ({
-            type: 'block' as const,
-            name: suite.name,
-            nodes: [
-                {
-                    type: 'script' as any,
-                    name: 'Isolate: reset shared state',
-                    phase: 'pre' as any,
-                    script: ['pm.variables.clear();', 'pm.cookies.clear();'],
-                    enabled: true,
-                },
-                ...materializeExternalContent(
-                    (suite.nodes ?? []) as any[],
-                    resolveSuiteDirectory(suitesDir, suite),
-                    suite.scripts
-                ),
-            ],
-            enabled: true,
-        })),
+        nodes: suites.map((suite) => {
+            const suiteDir = suite.suiteDirOverride ?? resolveSuiteDirectory(suitesDir, suite);
+            return {
+                type: 'block' as const,
+                name: suite.name,
+                nodes: [
+                    {
+                        type: 'script' as any,
+                        name: 'Isolate: reset shared state',
+                        phase: 'pre' as any,
+                        script: ['pm.variables.clear();', 'pm.cookies.clear();'],
+                        enabled: true,
+                    },
+                    ...materializeEmbeddedRequests(
+                        materializeExternalContent(
+                            (suite.nodes ?? []) as any[],
+                            suiteDir,
+                            suite.scripts
+                        ),
+                        suiteDir
+                    ),
+                ],
+                enabled: true,
+            };
+        }),
         config: {
             iterations: 1,
             delayBetweenRequests: 0,
@@ -315,6 +322,53 @@ export function materializeExternalContent(
                 if (Array.isArray(data.nodes)) n.nodes = data.nodes;
             } catch {
                 // missing or unreadable external block — keep metadata only
+            }
+        }
+
+        for (const key of ['nodes', 'then', 'else', 'default']) {
+            if (Array.isArray(n[key])) n[key] = walk(n[key]);
+        }
+        if (Array.isArray(n.elseif)) {
+            n.elseif = n.elseif.map((branch: any) =>
+                branch && Array.isArray(branch.nodes)
+                    ? { ...branch, nodes: walk(branch.nodes) }
+                    : branch
+            );
+        }
+        if (Array.isArray(n.cases)) {
+            n.cases = n.cases.map((c: any) =>
+                c && Array.isArray(c.nodes) ? { ...c, nodes: walk(c.nodes) } : c
+            );
+        }
+        return n;
+    });
+
+    return walk(nodes);
+}
+
+/**
+ * Attach each request node's embedded suite copy (`request.json` + scripts) so
+ * composite runs execute the suite's version instead of the live collection.
+ *
+ * The composite suite is temporary; `embeddedRequest` is a runtime-only field
+ * and is never written back to `suite.json`.
+ */
+export function materializeEmbeddedRequests(nodes: any[], suiteDir: string | undefined): any[] {
+    const walk = (list: any[]): any[] => (list || []).map(node => {
+        if (!node || typeof node !== 'object') return node;
+        const n: any = { ...node };
+
+        if (n.type === 'request' && n.request?.slug) {
+            const embedded = loadEmbeddedRequest(suiteDir, n.request.slug);
+            if (embedded) {
+                // Non-enumerable: the runner can read it, but webview messages
+                // and `JSON.stringify` (e.g. accidental persistence) skip it.
+                Object.defineProperty(n, 'embeddedRequest', {
+                    value: embedded,
+                    enumerable: false,
+                    configurable: true,
+                    writable: true,
+                });
             }
         }
 

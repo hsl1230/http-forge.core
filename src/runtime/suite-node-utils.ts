@@ -8,6 +8,8 @@ export function toFlatRequestRef(node: any): SuiteRequest | undefined {
   const request = node?.type === 'request' && node?.request ? node.request : node;
   if (!request || typeof request !== 'object') return undefined;
   if (!request.collectionId || !request.requestId || !request.name) return undefined;
+  const embeddedRequest = (node?.type === 'request' ? node.embeddedRequest : undefined)
+    ?? request.embeddedRequest;
   return {
     slug: request.slug,
     collectionId: request.collectionId,
@@ -17,6 +19,7 @@ export function toFlatRequestRef(node: any): SuiteRequest | undefined {
     method: request.method ?? 'GET',
     folderPath: request.folderPath ?? '',
     enabled: request.enabled,
+    ...(embeddedRequest ? { embeddedRequest } : {}),
   };
 }
 

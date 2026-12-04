@@ -79,7 +79,28 @@ export class SuiteRequestRunner {
     let collectionName: string;
     let folderPath: string;
 
-    if (d.requestResolver) {
+    const collection = container.collection.getCollection(req.collectionId);
+    const found = collection ? findRequestInCollection(collection, req.requestId) : undefined;
+
+    if (req.embeddedRequest) {
+      // Composite runs: use the suite's embedded request copy (including its
+      // pre/post scripts) while keeping collection/folder auth and scripts live.
+      request = req.embeddedRequest;
+      const liveRequest = collection
+        ? (container.collection.findRequest(collection.id, req.requestId) ?? found?.request)
+        : undefined;
+      // Suite snapshots may omit an externally stored body; fall back to the
+      // live collection only when the embedded copy has none.
+      if (request.body == null && liveRequest?.body != null) {
+        request = { ...request, body: liveRequest.body };
+      }
+      collectionScripts = collection?.scripts;
+      folderScriptsChain = found?.folderScriptsChain ?? [];
+      collectionAuth = collection?.auth;
+      folderAuthChain = found?.folderAuthChain ?? [];
+      collectionName = collection?.name ?? req.collectionName ?? '';
+      folderPath = found?.folderPath ?? req.folderPath ?? '';
+    } else if (d.requestResolver) {
       const resolved = d.requestResolver.resolveRequestEntry(req);
       if (!resolved) return undefined;
       request = resolved.request;
@@ -90,9 +111,7 @@ export class SuiteRequestRunner {
       collectionName = resolved.resolvedCollectionName ?? req.collectionName ?? '';
       folderPath = resolved.resolvedFolderPath ?? req.folderPath ?? '';
     } else {
-      const collection = container.collection.getCollection(req.collectionId);
       if (!collection) return undefined;
-      const found = findRequestInCollection(collection, req.requestId);
       if (!found) return undefined;
       request = container.collection.findRequest(collection.id, req.requestId) ?? found.request;
       collectionScripts = collection.scripts;

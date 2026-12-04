@@ -21,7 +21,8 @@ import {
     RequestAuth,
     RequestScripts
 } from '../../types/collection';
-import { generateSlug, readScriptsFromDir, writeScriptsToDir } from '../collection/folder-io';
+import { generateSlug, writeScriptsToDir } from '../collection/folder-io';
+import { loadEmbeddedRequest } from './embedded-request';
 import { SuiteRequest, TestSuite } from './interfaces';
 
 /**
@@ -182,26 +183,7 @@ export class TestSuiteStore implements ITestSuiteStore {
      * Reads request.json + scripts/pre-request.js + scripts/post-response.js
      */
     private loadSuiteRequest(slug: string): CollectionRequest | undefined {
-        if (!this.suiteDir) return undefined;
-
-        const requestPath = path.join(this.suiteDir, slug, 'request.json');
-        if (!fs.existsSync(requestPath)) return undefined;
-
-        try {
-            const request = JSON.parse(fs.readFileSync(requestPath, 'utf-8'));
-
-            // Load scripts from separate files
-            const scriptsDir = path.join(this.suiteDir, slug, 'scripts');
-            const scripts = readScriptsFromDir(scriptsDir);
-            if (scripts) {
-                request.scripts = scripts;
-            }
-
-            return request;
-        } catch (error) {
-            console.error(`[TestSuiteStore] Failed to load request from ${slug}:`, error);
-            return undefined;
-        }
+        return loadEmbeddedRequest(this.suiteDir, slug);
     }
 
     /**

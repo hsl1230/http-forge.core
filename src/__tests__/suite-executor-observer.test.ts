@@ -14,6 +14,7 @@ import { runSuite } from '../runtime/direct-execution';
 import { createNodeContainer } from '../runtime/node-bootstrap';
 import { SuiteExecutor } from '../runtime/suite-executor';
 import type { ISuiteRunObserver } from '../runtime/suite-run-observer';
+import { buildCompositeSuite } from '../infrastructure/test-suite/external-content';
 
 interface FakeCollection {
     id: string;
@@ -439,6 +440,38 @@ describe('SuiteExecutor observer and flow hooks', () => {
         await executor.execute(suite, {}, 'suite');
 
         expect(executedUrls).toEqual(['http://embedded.test/a']);
+        expect(collectionRequest.url).toBe('http://live.test/a');
+    });
+
+    it('uses embedded request copies in composite runs without a resolver', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const collectionRequest = createRequest({ id: 'A', name: 'Live A', url: 'http://live.test/a' });
+        const suite = createSuite({
+            id: 'suite-embedded',
+            nodes: [requestNode({ slug: 'a', requestId: 'A', name: 'A', method: 'GET' })],
+        });
+        seed(workspace, suite, [collectionRequest]);
+
+        const suitesDir = new ConfigService(workspace).getSuitesPath();
+        const requestDir = path.join(suitesDir, suite.id, 'a');
+        fs.mkdirSync(path.join(requestDir, 'scripts'), { recursive: true });
+        fs.writeFileSync(
+            path.join(requestDir, 'request.json'),
+            JSON.stringify({ id: 'A', name: 'A', method: 'GET', url: 'http://embedded.test/a' })
+        );
+        fs.writeFileSync(
+            path.join(requestDir, 'scripts', 'pre-request.js'),
+            `pm.variables.set('embedded', 'yes');`
+        );
+
+        const composite = buildCompositeSuite([suite], 'Composite', suitesDir);
+        const container = (createNodeContainer as any)(workspace);
+        await new SuiteExecutor(container).execute(composite, {}, 'suite');
+
+        expect(executedUrls).toEqual(['http://embedded.test/a']);
+        expect(capturedVariables.at(-1)?.embedded).toBe('yes');
         expect(collectionRequest.url).toBe('http://live.test/a');
     });
 });
