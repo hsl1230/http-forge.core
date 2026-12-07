@@ -70,7 +70,13 @@ const external = [
 // Raised to 810 KB (2026-12) for the fourth `warned` run status: pm.test.warn,
 // assertion status helpers, manifest/request warnings, and warned sections in
 // HTML/markdown reports (~2.7 KB minified).
-const SIZE_BUDGET_BYTES = 820 * 1024;
+// Raised to 825 KB (2026-12) for the source-agnostic API inventory P0 slice:
+// inventory service/adapters (source code, collection, OpenAPI, HAR, cURL,
+// manual) and the static collection docs generator (~4 KB minified).
+// Raised to 835 KB (2026-12) for the AI proposal seam: proposal service,
+// deterministic validators (OpenAPI/suite/assertions/environment/docs/request),
+// and assertion gating in collection enhancement (~10 KB minified).
+const SIZE_BUDGET_BYTES = 835 * 1024;
 
 async function build() {
   const commonConfig = {

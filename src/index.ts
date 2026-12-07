@@ -201,8 +201,9 @@ export type { IAiProvider } from './infrastructure/ai/ai-provider';
 export { extractJsonFromLlm, withAiRetry } from './infrastructure/ai/ai-utils';
 export type { AiRetryOptions } from './infrastructure/ai/ai-utils';
 export { AnthropicProvider, createEnvAiProvider, OpenAiProvider } from './infrastructure/ai/http-providers';
+export * from './infrastructure/ai/proposals';
 export { enhanceCollection, suggestStructuralImprovements, applyStructuralSuggestions } from './infrastructure/analysis/collection-enhancer';
-export type { EnhanceProgressCallback } from './infrastructure/analysis/collection-enhancer';
+export type { EnhanceCollectionOptions, EnhanceCollectionService, EnhanceProgressCallback } from './infrastructure/analysis/collection-enhancer';
 
 // ============================================================
 // Analysis - Collection analysis tools (env suggestion, …)
@@ -368,6 +369,11 @@ export type {
 } from './infrastructure/api-discovery/workflow-discovery';
 
 // ============================================================
+// API Inventory - source-agnostic endpoint inventory
+// ============================================================
+export * from './infrastructure/api-inventory';
+
+// ============================================================
 // Review - deterministic review gate (Phase 3, Layer 7)
 // ============================================================
 export { reviewSuiteRun, toReviewRequestResults } from './infrastructure/review';
@@ -380,10 +386,17 @@ export type {
 } from './infrastructure/review';
 
 // ============================================================
-// Docs - release notes as a byproduct of drift (Phase 3, Layer 6)
+// Docs - release notes + static collection documentation
 // ============================================================
-export { generateReleaseNotes, renderReleaseNotesMarkdown } from './infrastructure/docs';
+export {
+    generateCollectionDocs,
+    generateReleaseNotes,
+    renderReleaseNotesMarkdown
+} from './infrastructure/docs';
 export type {
+    CollectionDocsOptions,
+    DocsBundle,
+    DocsFile,
     ReleaseNoteEntry,
     ReleaseNotes,
     ReleaseNotesOptions,

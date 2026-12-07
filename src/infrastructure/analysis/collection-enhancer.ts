@@ -11,6 +11,8 @@
 
 import { extractJsonFromLlm, withAiRetry } from '../ai/ai-utils';
 import { assembleBusinessContext, requestKnowledgeSource } from '../ai/ai-context';
+import { AiProposalService } from '../ai/proposals/proposal-service';
+import type { AiArtifactProposal } from '../ai/proposals/types';
 import type { Collection, CollectionItem, CollectionRequestItem, ICollectionService } from '../../types/collection';
 import type { IAiProvider } from '../ai/ai-provider';
 
@@ -38,6 +40,16 @@ interface EnhancementOutput {
 /** Progress callback: (message, percentIncrement) */
 export type EnhanceProgressCallback = (message: string, increment: number) => void;
 
+/** Narrow read/write slice needed by the enhancer (interface segregation). */
+export type EnhanceCollectionService = Pick<ICollectionService, 'getRequestDetail' | 'saveCollection'>;
+
+export interface EnhanceCollectionOptions {
+    /** Proposal service used to validate generated scripts before applying them. */
+    proposalService?: AiProposalService;
+    /** Preview hook: receives every proposal, including rejected ones. */
+    onProposal?: (proposal: AiArtifactProposal<unknown>) => void;
+}
+
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 /** Max requests sent to the AI in a single prompt (keeps token budget bounded). */
@@ -53,13 +65,15 @@ const BATCH_SIZE = 10;
  */
 export async function enhanceCollection(
     collection: Collection,
-    collectionService: ICollectionService,
+    collectionService: EnhanceCollectionService,
     aiProvider: IAiProvider,
-    onProgress?: EnhanceProgressCallback
+    onProgress?: EnhanceProgressCallback,
+    options: EnhanceCollectionOptions = {}
 ): Promise<void> {
     const requests = collectAllRequests(collection.items);
     if (requests.length === 0) return;
 
+    const proposalService = options.proposalService ?? new AiProposalService();
     const totalBatches = Math.ceil(requests.length / BATCH_SIZE);
 
     for (let i = 0; i < requests.length; i += BATCH_SIZE) {
@@ -92,7 +106,12 @@ export async function enhanceCollection(
 
         try {
             const raw = await withAiRetry(() => aiProvider.complete(buildPrompt(inputs, batch)));
-            const outputs = parseAiResponse(raw);
+            const outputs = await validateEnhancementOutputs(
+                batch,
+                parseAiResponse(raw),
+                proposalService,
+                options.onProposal
+            );
             applyEnhancements(batch, outputs);
         } catch {
             // Batch failure is non-fatal — continue with remaining batches
@@ -131,6 +150,53 @@ Rules:
 function parseAiResponse(raw: string): EnhancementOutput[] {
     const parsed = extractJsonFromLlm<EnhancementOutput[]>(raw);
     return Array.isArray(parsed) ? parsed : [];
+}
+
+// ─── Validation ──────────────────────────────────────────────────────────────
+
+/**
+ * Gate AI-generated scripts through the proposal validator. Invalid scripts are
+ * dropped (with the proposal still surfaced for preview); the valid body
+ * improvement from the same output is kept.
+ */
+async function validateEnhancementOutputs(
+    requests: CollectionRequestItem[],
+    outputs: EnhancementOutput[],
+    proposalService: AiProposalService,
+    onProposal?: (proposal: AiArtifactProposal<unknown>) => void
+): Promise<EnhancementOutput[]> {
+    const requestIds = new Set(requests.map((request) => request.id));
+    const names = new Map(requests.map((request) => [request.id, request.name]));
+    const validated: EnhancementOutput[] = [];
+
+    for (const output of outputs) {
+        if (!requestIds.has(output.id)) continue;
+        const next: EnhancementOutput = { ...output };
+
+        if (next.testScript?.trim()) {
+            const script = next.testScript.trim();
+            const proposal = await proposalService.propose(
+                'assertions',
+                script,
+                { knownRequestIds: requestIds, targetPath: 'postResponse' },
+                {
+                    confidence: 'medium',
+                    evidence: [`request:${next.id}`, `request-name:${names.get(next.id) ?? next.id}`],
+                    preview: `Update post-response script for "${names.get(next.id) ?? next.id}"`,
+                }
+            );
+            onProposal?.(proposal);
+            if (proposal.validation.valid) {
+                next.testScript = String(proposal.validation.normalized ?? script);
+            } else {
+                next.testScript = undefined;
+            }
+        }
+
+        validated.push(next);
+    }
+
+    return validated;
 }
 
 // ─── Apply ────────────────────────────────────────────────────────────────────

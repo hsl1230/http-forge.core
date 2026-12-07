@@ -3,6 +3,14 @@
  */
 
 export {
+  generateCollectionDocs,
+} from './collection-docs-generator';
+export type {
+  CollectionDocsOptions,
+  DocsBundle,
+  DocsFile,
+} from './collection-docs-generator';
+export {
   generateReleaseNotes,
   renderReleaseNotesMarkdown,
 } from './release-notes';
