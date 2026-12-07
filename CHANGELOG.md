@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Source-agnostic API inventory (`ApiInventoryService`) with source-code, collection, OpenAPI, HAR, cURL, and manual adapters. Endpoints are merged deterministically by method + normalized path, with provenance preserved in additive `sourceKind` / `sourceRef` / `sourceRefs` metadata on `DiscoveredApi`.
 - Static collection documentation generator (`generateCollectionDocs`) that emits a deterministic, self-contained HTML bundle.
 - AI artifact proposals (`AiProposalService`) with deterministic validators for OpenAPI, suites, assertions, environments, docs, and requests. Applying a proposal is blocked on fatal validation, and collection enhancement now gates generated post-response scripts through assertion validation.
+- GraphQL operation inventory adapter; each named operation becomes a `POST <endpoint>` endpoint with `graphql`/`operation:<name>` tags, and operations stay distinct during inventory merge.
+- Standalone `extractGraphQLOperations()` operation extractor (no schema or network required).
 - Suite flow execution and request handling.
 - SuiteRunState, SuiteScriptRunner, SuiteRunOrchestrator, SuiteFlowRunner, SuiteNodeContext, SuiteNodeUtils, SuiteExpressionContext, SuiteRequestRunner, SuiteRunOutput, and SuiteDriftGuard modules.
 - MCP tool input schemas, tool name constants, AI tool schemas, and schema helper functions.

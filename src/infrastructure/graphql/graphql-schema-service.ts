@@ -83,6 +83,37 @@ export interface IGraphQLSchemaService {
     schemaToSerializable(schema: GraphQLSchema): any;
 }
 
+/**
+ * Extract operation names from a GraphQL document without a schema or network.
+ * Lightweight line scan: named `query`/`mutation`/`subscription` operations,
+ * plus a single anonymous query when the document is a bare selection set.
+ */
+export function extractGraphQLOperations(document: string): GraphQLOperation[] {
+    const operations: GraphQLOperation[] = [];
+    const lines = document.split('\n');
+    const operationRegex = /^\s*(query|mutation|subscription)\s+(\w+)/;
+
+    for (let i = 0; i < lines.length; i++) {
+        const match = lines[i].match(operationRegex);
+        if (match) {
+            operations.push({
+                type: match[1] as 'query' | 'mutation' | 'subscription',
+                name: match[2],
+                line: i + 1
+            });
+        }
+    }
+
+    if (operations.length === 0) {
+        const trimmed = document.trim();
+        if (trimmed.startsWith('{')) {
+            operations.push({ type: 'query', name: '(anonymous)', line: 1 });
+        }
+    }
+
+    return operations;
+}
+
 // ─── Introspection Query ───────────────────────────────
 
 const INTROSPECTION_QUERY = `
@@ -167,30 +198,7 @@ export class GraphQLSchemaService implements IGraphQLSchemaService {
     }
 
     extractOperations(document: string): GraphQLOperation[] {
-        const operations: GraphQLOperation[] = [];
-        const lines = document.split('\n');
-
-        const operationRegex = /^\s*(query|mutation|subscription)\s+(\w+)/;
-
-        for (let i = 0; i < lines.length; i++) {
-            const match = lines[i].match(operationRegex);
-            if (match) {
-                operations.push({
-                    type: match[1] as 'query' | 'mutation' | 'subscription',
-                    name: match[2],
-                    line: i + 1
-                });
-            }
-        }
-
-        if (operations.length === 0) {
-            const trimmed = document.trim();
-            if (trimmed.startsWith('{')) {
-                operations.push({ type: 'query', name: '(anonymous)', line: 1 });
-            }
-        }
-
-        return operations;
+        return extractGraphQLOperations(document);
     }
 
     clearCache(endpointUrl?: string): void {

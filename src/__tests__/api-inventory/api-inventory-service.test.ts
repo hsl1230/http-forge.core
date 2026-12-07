@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { ApiInventoryService } from '../../infrastructure/api-inventory/api-inventory-service';
 import { CollectionInventoryAdapter } from '../../infrastructure/api-inventory/collection-inventory-adapter';
 import { CurlInventoryAdapter } from '../../infrastructure/api-inventory/curl-inventory-adapter';
+import { GraphQLInventoryAdapter } from '../../infrastructure/api-inventory/graphql-inventory-adapter';
 import { HarInventoryAdapter } from '../../infrastructure/api-inventory/har-inventory-adapter';
+import { extractGraphQLOperations } from '../../infrastructure/graphql/graphql-schema-service';
 import { ManualInventoryAdapter } from '../../infrastructure/api-inventory/manual-inventory-adapter';
 import { SourceCodeInventoryAdapter } from '../../infrastructure/api-inventory/source-code-inventory-adapter';
 import { normalizeInventoryPath } from '../../infrastructure/api-inventory/helpers';
@@ -215,6 +217,63 @@ describe('CurlInventoryAdapter', () => {
       sourceKind: 'curl',
       requestBody: { type: 'json', example: { name: 'Fido' } },
     });
+  });
+});
+
+describe('GraphQLInventoryAdapter', () => {
+  const document = [
+    'query GetUser { user { id } }',
+    'mutation UpdateUser { updateUser { id } }',
+  ].join('\n');
+
+  it('turns each operation into a POST endpoint with operation tags', async () => {
+    const adapter = new GraphQLInventoryAdapter({ extractOperations: extractGraphQLOperations });
+    const result = await adapter.load({
+      kind: 'graphql',
+      document,
+      endpointUrl: 'https://api.example.com/graphql',
+    });
+
+    expect(result.endpoints).toHaveLength(2);
+    expect(result.endpoints[0]).toMatchObject({
+      method: 'POST',
+      pathExpression: '/graphql',
+      sourceKind: 'graphql',
+      confidence: 'high',
+      source: { line: 1, symbolName: 'GetUser' },
+    });
+    expect(result.endpoints[0].tags).toEqual(expect.arrayContaining(['graphql', 'operation:GetUser', 'type:query']));
+    expect(result.endpoints[1].tags).toEqual(expect.arrayContaining(['operation:UpdateUser', 'type:mutation']));
+  });
+
+  it('keeps GraphQL operations distinct after inventory merge', async () => {
+    const adapter = new GraphQLInventoryAdapter({ extractOperations: extractGraphQLOperations });
+    const service = new ApiInventoryService({ adapters: [adapter] });
+    const inventory = await service.build({
+      kind: 'graphql',
+      document,
+      endpointUrl: 'https://api.example.com/graphql',
+    });
+
+    expect(inventory.endpoints).toHaveLength(2);
+    expect(inventory.endpoints.map((endpoint) => endpoint.tags?.find((tag) => tag.startsWith('operation:')))).toEqual([
+      'operation:GetUser',
+      'operation:UpdateUser',
+    ]);
+  });
+
+  it('filters to one operation by name', async () => {
+    const adapter = new GraphQLInventoryAdapter({ extractOperations: extractGraphQLOperations });
+    const result = await adapter.load({ kind: 'graphql', document, operationName: 'UpdateUser' });
+    expect(result.endpoints).toHaveLength(1);
+    expect(result.endpoints[0].source.symbolName).toBe('UpdateUser');
+  });
+
+  it('warns when the document has no operations', async () => {
+    const adapter = new GraphQLInventoryAdapter({ extractOperations: extractGraphQLOperations });
+    const result = await adapter.load({ kind: 'graphql', document: '# just a comment' });
+    expect(result.endpoints).toEqual([]);
+    expect(result.warnings[0]).toMatchObject({ code: 'graphql-no-operations' });
   });
 });
 

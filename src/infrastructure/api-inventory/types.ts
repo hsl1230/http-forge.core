@@ -45,6 +45,16 @@ export type ApiInventoryInput =
       collectionName?: string;
     }
   | {
+      kind: 'graphql';
+      /** GraphQL document containing one or more operations. */
+      document: string;
+      /** Endpoint URL; defaults to `/graphql`. */
+      endpointUrl?: string;
+      /** Keep only this operation name. */
+      operationName?: string;
+      sourceRef?: ApiSourceRef;
+    }
+  | {
       kind: 'manual';
       endpoints: DiscoveredApi[];
       sourceRef?: ApiSourceRef;

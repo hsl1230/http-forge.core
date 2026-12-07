@@ -55,10 +55,18 @@ export function normalizeInventoryPath(raw: string): string {
   return path || '/';
 }
 
-/** Stable identity key for deduplication. */
+/**
+ * Stable identity key for deduplication.
+ *
+ * GraphQL operations share the same POST transport path, so the operation tag
+ * is part of their identity. HTTP endpoints keep the method + path key.
+ */
 export function inventoryEndpointKey(endpoint: DiscoveredApi): string {
   const path = normalizeInventoryPath(endpoint.resolvedPath ?? endpoint.pathExpression);
-  return `${endpoint.method.toUpperCase()} ${path}`;
+  const operation = endpoint.sourceKind === 'graphql'
+    ? endpoint.tags?.find((tag) => tag.startsWith('operation:'))
+    : undefined;
+  return `${endpoint.method.toUpperCase()} ${path}${operation ? ` ${operation}` : ''}`;
 }
 
 export function confidenceRank(confidence: EndpointConfidence): number {
@@ -109,6 +117,10 @@ export function compareInventoryEndpoints(a: DiscoveredApi, b: DiscoveredApi): n
   const pathA = normalizeInventoryPath(a.resolvedPath ?? a.pathExpression);
   const pathB = normalizeInventoryPath(b.resolvedPath ?? b.pathExpression);
   if (pathA !== pathB) return pathA < pathB ? -1 : 1;
+
+  const operationA = a.tags?.find((tag) => tag.startsWith('operation:')) ?? '';
+  const operationB = b.tags?.find((tag) => tag.startsWith('operation:')) ?? '';
+  if (operationA !== operationB) return operationA < operationB ? -1 : 1;
 
   if (a.source.filePath !== b.source.filePath) {
     return a.source.filePath < b.source.filePath ? -1 : 1;

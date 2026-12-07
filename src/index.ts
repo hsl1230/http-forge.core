@@ -281,7 +281,7 @@ export { OAuth2TokenManager } from './infrastructure/auth/oauth2-token-manager';
 // ============================================================
 export { getCompletions, parseQueryContext } from './infrastructure/graphql/graphql-completion-provider';
 export type { CompletionItem, ContextType, QueryContext } from './infrastructure/graphql/graphql-completion-provider';
-export { GraphQLSchemaService } from './infrastructure/graphql/graphql-schema-service';
+export { extractGraphQLOperations, GraphQLSchemaService } from './infrastructure/graphql/graphql-schema-service';
 export type {
     GraphQLDirective, GraphQLField, GraphQLOperation, GraphQLSchema,
     GraphQLType, IGraphQLSchemaService
