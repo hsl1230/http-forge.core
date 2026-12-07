@@ -469,6 +469,11 @@ export function buildAiTools(
           collection: collectionEnum(true),
           request: { type: 'string', description: 'Request name, slug, or id.' },
           runId: { type: 'string', description: 'Optional runId from a recent run_* call to use its response data.' },
+          draft: {
+            type: 'boolean',
+            description:
+              'Optional: when true and an AI provider is configured, include a validated draft of the repaired script in task.repairDraft. The draft is still applied explicitly with set_request_script.',
+          },
         },
         required: ['collection', 'request'],
       },

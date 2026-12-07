@@ -202,6 +202,8 @@ export { extractJsonFromLlm, withAiRetry } from './infrastructure/ai/ai-utils';
 export type { AiRetryOptions } from './infrastructure/ai/ai-utils';
 export { AnthropicProvider, createEnvAiProvider, OpenAiProvider } from './infrastructure/ai/http-providers';
 export * from './infrastructure/ai/proposals';
+export { proposeAssertionRepair } from './infrastructure/ai/assertion-repair';
+export type { AssertionRepairOptions, AssertionRepairRequest } from './infrastructure/ai/assertion-repair';
 export { enhanceCollection, suggestStructuralImprovements, applyStructuralSuggestions } from './infrastructure/analysis/collection-enhancer';
 export type { EnhanceCollectionOptions, EnhanceCollectionService, EnhanceProgressCallback } from './infrastructure/analysis/collection-enhancer';
 

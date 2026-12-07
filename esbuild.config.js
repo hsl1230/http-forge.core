@@ -76,7 +76,9 @@ const external = [
 // Raised to 835 KB (2026-12) for the AI proposal seam: proposal service,
 // deterministic validators (OpenAPI/suite/assertions/environment/docs/request),
 // and assertion gating in collection enhancement (~10 KB minified).
-const SIZE_BUDGET_BYTES = 835 * 1024;
+// Raised to 840 KB (2026-12) for the AI assertion-repair proposal and the
+// optional validated draft in heal_assertions (~4 KB minified).
+const SIZE_BUDGET_BYTES = 840 * 1024;
 
 async function build() {
   const commonConfig = {

@@ -47,6 +47,7 @@ function makeServices(aiProvider?: IAiProvider): McpDispatchServices {
             findRequest: () => req,
             getRequestDetail: () => req,
             getCollectionVariables: () => ({}),
+            getRequestScript: () => `pm.test('old status', () => { pm.response.to.have.status(201); });`,
         } as unknown as McpDispatchServices['collection'],
         testSuite: {} as McpDispatchServices['testSuite'],
         environmentConfig: {} as McpDispatchServices['environmentConfig'],
@@ -121,5 +122,48 @@ describe('MCP AI handlers — explain_failure', () => {
         });
         const result = await handler.handle(ctx);
         expect(result).toBeTruthy();
+    });
+});
+
+describe('MCP AI handlers — heal_assertions', () => {
+    it('includes a validated repair draft when draft=true and a provider is configured', async () => {
+        const provider: IAiProvider = {
+            complete: async () => JSON.stringify({
+                script: `pm.test('status is 200', () => { pm.response.to.have.status(200); });`,
+                rationale: 'observed 200',
+            }),
+        };
+        const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.healAssertions)!;
+        const ctx = makeContext(GENERIC_TOOL_NAMES.healAssertions, {
+            collection: 'Demo Collection',
+            request: 'Get User',
+            draft: true,
+        }, provider);
+
+        const result = await handler.handle(ctx) as {
+            task: { repairDraft?: { valid?: boolean; script?: string; warnings?: string[] } };
+        };
+        expect(result.task.repairDraft?.valid).toBe(true);
+        expect(result.task.repairDraft?.script).toContain('status is 200');
+        expect(result.task.repairDraft?.warnings?.join(' ')).toContain('observed 200');
+    });
+
+    it('does not call the provider unless draft=true', async () => {
+        let calls = 0;
+        const provider: IAiProvider = {
+            complete: async () => {
+                calls++;
+                return '{}';
+            },
+        };
+        const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.healAssertions)!;
+        const ctx = makeContext(GENERIC_TOOL_NAMES.healAssertions, {
+            collection: 'Demo Collection',
+            request: 'Get User',
+        }, provider);
+
+        const result = await handler.handle(ctx) as { task: { repairDraft?: unknown } };
+        expect(calls).toBe(0);
+        expect(result.task.repairDraft).toBeUndefined();
     });
 });

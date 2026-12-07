@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - AI artifact proposals (`AiProposalService`) with deterministic validators for OpenAPI, suites, assertions, environments, docs, and requests. Applying a proposal is blocked on fatal validation, and collection enhancement now gates generated post-response scripts through assertion validation.
 - GraphQL operation inventory adapter; each named operation becomes a `POST <endpoint>` endpoint with `graphql`/`operation:<name>` tags, and operations stay distinct during inventory merge.
 - Standalone `extractGraphQLOperations()` operation extractor (no schema or network required).
+- AI assertion repair proposals (`proposeAssertionRepair`): model output is syntax-validated (and optionally checked against the recorded response) before preview/apply. `heal_assertions` accepts `draft: true` to include a validated draft when an AI provider is configured.
 - Suite flow execution and request handling.
 - SuiteRunState, SuiteScriptRunner, SuiteRunOrchestrator, SuiteFlowRunner, SuiteNodeContext, SuiteNodeUtils, SuiteExpressionContext, SuiteRequestRunner, SuiteRunOutput, and SuiteDriftGuard modules.
 - MCP tool input schemas, tool name constants, AI tool schemas, and schema helper functions.
