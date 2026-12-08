@@ -170,6 +170,7 @@ export class SuiteExecutor {
 
     const perRequestResults: object[] = [];
     const failedResults: object[] = [];
+    const suiteErrors: Array<{ suite: string; error: string }> = [];
     let totalPassed = 0;
     let totalFailed = 0;
     let totalWarned = 0;
@@ -243,6 +244,13 @@ export class SuiteExecutor {
       createExpressionContext,
       evaluateCondition: evaluateNodeCondition,
       safeNodeName,
+      onBlockError: ({ blockName, error }) => {
+        suiteErrors.push({ suite: blockName, error: error.message });
+        totalFailed += 1;
+        failedResults.push({ type: 'suite-error', suite: blockName, error: error.message });
+        observer?.onLog?.('error', `Suite "${blockName}" failed: ${error.message}`);
+        return !stopOnError;
+      },
     });
 
     observer?.onRunStart?.({
@@ -315,6 +323,7 @@ export class SuiteExecutor {
       durationMs: outcome.durationMs,
       eligibleRequestCount,
       noAssertionNames: runCounters.noAssertionNames,
+      suiteErrors,
     });
   }
 }

@@ -19,6 +19,8 @@ export interface SuiteRunOutputInput {
   durationMs: unknown;
   eligibleRequestCount: number;
   noAssertionNames: Set<string>;
+  /** Composite runs: per-suite failures isolated by the flow runner. */
+  suiteErrors?: Array<{ suite: string; error: string }>;
 }
 
 export function buildSuiteRunOutput(input: SuiteRunOutputInput): Record<string, unknown> {
@@ -34,10 +36,14 @@ export function buildSuiteRunOutput(input: SuiteRunOutputInput): Record<string, 
       ...(input.iterations > 1 ? { iterations: input.iterations } : {}),
       ...(input.concurrency > 1 ? { concurrency: input.concurrency } : {}),
       allPassed: input.failed === 0,
+      ...(input.suiteErrors?.length ? { suiteErrors: input.suiteErrors.length } : {}),
       ...(input.durationMs ? { durationMs: input.durationMs } : {}),
     },
   };
 
+  if (input.suiteErrors?.length) {
+    out.suiteErrors = input.suiteErrors;
+  }
   if (input.failed > 0 || input.include.includes('failedOnly')) {
     out.failedRequests = input.failedResults;
   }

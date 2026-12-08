@@ -7,6 +7,7 @@
  */
 
 import { AssertionStatus, ExecutionResult } from '../../types/types';
+import { sanitizeName } from '../../utils/helpers';
 
 /**
  * HTTP Method encoding for memory efficiency
@@ -71,7 +72,10 @@ export interface ResultSummary {
 export function buildResultFileName(index: number, iteration: number, requestId: string): string {
     const indexStr = String(index).padStart(6, '0');
     const iterStr = String(iteration).padStart(4, '0');
-    return `result-${indexStr}-iter-${iterStr}-${requestId}.json`;
+    // The writer sanitizes the request id for the filename. Readers (HTML,
+    // JUnit, markdown) must apply the same transform or they silently miss
+    // every result whose id contains a path/URL separator.
+    return `result-${indexStr}-iter-${iterStr}-${sanitizeName(requestId)}.json`;
 }
 
 /**

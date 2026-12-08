@@ -169,7 +169,11 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
       headers: options.headers,
       query: options.query,
       body: options.body,
-      variables: options.variables
+      variables: options.variables,
+      method: options.method,
+      url: options.url,
+      scripts: options.scripts,
+      settings: options.settings
     });
 
     const executor = container.collectionRequestExecutorFactory.create({

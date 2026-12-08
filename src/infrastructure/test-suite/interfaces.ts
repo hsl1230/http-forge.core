@@ -62,6 +62,12 @@ export interface SuiteBlockNode extends SuiteFlowNodeBase {
     storage?: 'inline' | 'external';
     /** External file reference (only when storage === 'external'). Relative to suite directory. */
     blockRef?: string;
+    /**
+     * Composite runs only: isolate a failure in this block (one wrapped suite),
+     * record it, and continue with the next block unless the run-level
+     * `stopOnError` flag is set.
+     */
+    continueOnError?: boolean;
 }
 
 export interface SuiteElseIfBranch {

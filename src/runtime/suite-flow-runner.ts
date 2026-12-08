@@ -33,6 +33,11 @@ export interface SuiteFlowRunnerDeps {
   createExpressionContext: (node: any, iter: number) => Record<string, unknown>;
   evaluateCondition: (expression: unknown, node: any, iter: number) => boolean;
   safeNodeName: (node: any) => string;
+  /**
+   * Composite-run error isolation. Return true to continue after a failed
+   * block, false to rethrow.
+   */
+  onBlockError?: (info: { blockName: string; error: Error }) => boolean;
 }
 
 export class SuiteFlowRunner {
@@ -88,7 +93,19 @@ export class SuiteFlowRunner {
       const accumulatedBlockLabel = nextBlockLabel
         ? (blockLabel ? `${blockLabel}/${nextBlockLabel}` : nextBlockLabel)
         : blockLabel;
-      return this.executeNodes(iter, blockNodes, accumulatedBlockLabel);
+      try {
+        return await this.executeNodes(iter, blockNodes, accumulatedBlockLabel);
+      } catch (error) {
+        const normalized = error instanceof Error ? error : new Error(String(error));
+        if (node.continueOnError === true && d.onBlockError) {
+          const shouldContinue = d.onBlockError({
+            blockName: accumulatedBlockLabel || d.safeNodeName(node),
+            error: normalized,
+          });
+          if (shouldContinue) return {};
+        }
+        throw normalized;
+      }
     }
 
     if (type === 'script') {

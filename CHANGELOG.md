@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## 1.1.5 - 2026-12-04
 
+### Fixed
+
+- Composite suite runs isolate a failing suite: script errors are recorded as suite-level failures (with the suite name and error) and the next suite runs unless the run-level `stopOnError` flag is set. Previously one syntax error silently dropped every following suite.
+- HTML/JUnit/markdown result readers now sanitize request ids exactly like the result writer. Requests whose ids contain path or URL separators (typically non-auth collections) no longer lose their embedded URL, headers, assertions, and response body in the HTML report. The report's `embed` flag is also never set when detail data is missing.
+
 ### Added
 
 - Source-agnostic API inventory (`ApiInventoryService`) with source-code, collection, OpenAPI, HAR, cURL, and manual adapters. Endpoints are merged deterministically by method + normalized path, with provenance preserved in additive `sourceKind` / `sourceRef` / `sourceRefs` metadata on `DiscoveredApi`.
@@ -15,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - GraphQL operation inventory adapter; each named operation becomes a `POST <endpoint>` endpoint with `graphql`/`operation:<name>` tags, and operations stay distinct during inventory merge.
 - Standalone `extractGraphQLOperations()` operation extractor (no schema or network required).
 - AI assertion repair proposals (`proposeAssertionRepair`): model output is syntax-validated (and optionally checked against the recorded response) before preview/apply. `heal_assertions` accepts `draft: true` to include a validated draft when an AI provider is configured.
+- `runRequest` overrides for `method`, `url`, `scripts`, and `settings` (merged over the saved request settings), enabling interactive runners to edit a request without mutating the collection.
 - Suite flow execution and request handling.
 - SuiteRunState, SuiteScriptRunner, SuiteRunOrchestrator, SuiteFlowRunner, SuiteNodeContext, SuiteNodeUtils, SuiteExpressionContext, SuiteRequestRunner, SuiteRunOutput, and SuiteDriftGuard modules.
 - MCP tool input schemas, tool name constants, AI tool schemas, and schema helper functions.

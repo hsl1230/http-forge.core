@@ -514,4 +514,58 @@ describe('SuiteExecutor observer and flow hooks', () => {
         expect(capturedVariables.at(-1)?.embedded).toBe('yes');
         expect(collectionRequest.url).toBe('http://live.test/a');
     });
+
+    it('isolates a syntax error in one composite suite and continues with the next', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const collectionRequest = createRequest({ id: 'A', name: 'Live A', url: 'http://live.test/a' });
+        const badSuite = createSuite({
+            id: 'suite-bad',
+            name: 'Suite Bad',
+            nodes: [
+                {
+                    type: 'script',
+                    name: 'Broken pre-request',
+                    phase: 'pre',
+                    script: `pm.test('broken', () => {`,
+                },
+            ],
+        });
+        const goodSuite = createSuite({
+            id: 'suite-good',
+            name: 'Suite Good',
+            nodes: [requestNode({ slug: 'a', requestId: 'A', name: 'A', method: 'GET' })],
+        });
+        seed(workspace, goodSuite, [collectionRequest]);
+
+        const suitesDir = new ConfigService(workspace).getSuitesPath();
+        const requestDir = path.join(suitesDir, goodSuite.id, 'a');
+        fs.mkdirSync(requestDir, { recursive: true });
+        fs.writeFileSync(
+            path.join(requestDir, 'request.json'),
+            JSON.stringify({ id: 'A', name: 'A', method: 'GET', url: 'http://embedded.test/after-error' })
+        );
+
+        const composite = buildCompositeSuite([badSuite, goodSuite], 'Composite', suitesDir);
+        const container = (createNodeContainer as any)(workspace);
+        const output = await new SuiteExecutor(container).execute(composite, {}, 'suite') as {
+            summary: { failed: number; allPassed: boolean; suiteErrors?: number };
+            suiteErrors?: Array<{ suite: string; error: string }>;
+        };
+
+        expect(executedUrls).toEqual(['http://embedded.test/after-error']);
+        expect(output.summary.failed).toBe(1);
+        expect(output.summary.allPassed).toBe(false);
+        expect(output.summary.suiteErrors).toBe(1);
+        expect(output.suiteErrors?.[0]).toMatchObject({ suite: 'Suite Bad' });
+        expect(output.suiteErrors?.[0].error).toContain('Broken pre-request');
+
+        // The run-level stopOnError flag still aborts the composite.
+        executedUrls = [];
+        await expect(
+            new SuiteExecutor(container).execute(composite, { stopOnError: true }, 'suite')
+        ).rejects.toThrow(/Broken pre-request/);
+        expect(executedUrls).toEqual([]);
+    });
 });

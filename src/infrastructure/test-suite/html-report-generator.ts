@@ -691,7 +691,10 @@ export class HtmlReportGenerator {
 
             // Store the heavy detail once as data; the browser builds it on expand.
             detailData[`${s.i}-${s.it}`] = {
-                d: d ?? null, method, s: s.s, ap: s.ap, af: s.af, aw: s.aw ?? 0, as: s.as ?? 0, embed: embedBodies
+                // Never advertise embedded detail when the result file was not
+                // found: `embed: true` with `d: null` is what made failing
+                // non-auth requests look empty in the report.
+                d: d ?? null, method, s: s.s, ap: s.ap, af: s.af, aw: s.aw ?? 0, as: s.as ?? 0, embed: embedBodies && Boolean(d)
             };
             const searchText = escapeHtml(`${s.n} ${d?.url ?? ''}`.toLowerCase());
 

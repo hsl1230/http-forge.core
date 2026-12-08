@@ -10,7 +10,7 @@
 import type { ServiceContainer } from '../di/service-container';
 import { redactCookies, redactHeaders } from '../infrastructure/security/sensitive-data-redactor';
 import type { CollectionRequest } from '../types/collection';
-import type { ExecutionRequest, RequestAuth, RequestType } from '../types/types';
+import type { ExecutionRequest, RequestAuth, RequestScripts, RequestSettings, RequestType } from '../types/types';
 
 export function disposeContainerResources(container: ServiceContainer): void {
   const disposables: Array<unknown> = [
@@ -162,6 +162,18 @@ export function applyOverrides(base: ExecutionRequest, args: Record<string, unkn
   }
   if (args.body !== undefined) {
     overridden.body = { type: 'raw', format: 'json', content: args.body as string };
+  }
+  if (typeof args.method === 'string' && args.method.trim()) {
+    overridden.method = args.method.trim().toUpperCase();
+  }
+  if (typeof args.url === 'string' && args.url.trim()) {
+    overridden.url = args.url.trim();
+  }
+  if (args.scripts && typeof args.scripts === 'object') {
+    overridden.scripts = args.scripts as RequestScripts;
+  }
+  if (args.settings && typeof args.settings === 'object') {
+    overridden.settings = { ...(base.settings ?? {}), ...(args.settings as RequestSettings) };
   }
 
   return overridden;

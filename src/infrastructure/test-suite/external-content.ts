@@ -46,6 +46,8 @@ export function buildCompositeSuite(
             return {
                 type: 'block' as const,
                 name: suite.name,
+                // A broken suite must not silently drop every suite after it.
+                continueOnError: true,
                 nodes: [
                     {
                         type: 'script' as any,

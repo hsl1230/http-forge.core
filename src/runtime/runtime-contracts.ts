@@ -13,6 +13,7 @@
 import type { ResolutionInfo } from './ref-resolver';
 import type { ConsoleOutputCallback } from '../infrastructure/execution/collection-request-executor-interfaces';
 import type { ICookieJar } from '../infrastructure/script/interfaces';
+import type { RequestScripts, RequestSettings } from '../types/types';
 import type { ISuiteRunObserver } from './suite-run-observer';
 
 // ============================================================
@@ -116,6 +117,18 @@ export interface RunRequestOptions {
 
   /** Replace request body (JSON string) */
   body?: string;
+
+  /** Override the HTTP method (e.g. POST). */
+  method?: string;
+
+  /** Override the request URL. */
+  url?: string;
+
+  /** Replace request scripts for this run. */
+  scripts?: RequestScripts;
+
+  /** Merge request settings for this run (timeout, redirects, TLS, …). */
+  settings?: RequestSettings;
 
   /** Extra response fields to include: headers, cookies, tests, consoleOutput, report */
   include?: string[];
