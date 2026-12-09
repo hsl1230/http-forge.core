@@ -204,6 +204,15 @@ export interface RunCollectionOptions {
    * (default: true). When false, only requests directly in that folder run.
    */
   recursive?: boolean;
+
+  /** Stream script console output to the host. */
+  onConsoleOutput?: ConsoleOutputCallback;
+
+  /** Live run events for interactive hosts. */
+  observer?: ISuiteRunObserver;
+
+  /** Abort the run (Stop button / caller cancellation). */
+  abortSignal?: AbortSignal;
 }
 
 /**

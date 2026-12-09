@@ -143,6 +143,10 @@ export interface IEnvironmentConfigService
     getAllEnvironments(): Array<{ id: string; name: string; active: boolean; variables: Record<string, string> }>;
     /** Create a new environment file. */
     createEnvironment(name: string): Promise<void>;
+    /** Rename an environment file. */
+    renameEnvironment(id: string, newName: string): Promise<void>;
+    /** Duplicate an environment file. */
+    duplicateEnvironment(id: string, newName: string): Promise<void>;
     /** Delete an environment file permanently. */
     deleteEnvironment(id: string): Promise<void>;
     /** Read a single secret variable from SecretStorage. */

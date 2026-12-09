@@ -448,6 +448,12 @@ export class TestSuiteService implements ITestSuiteService {
             updatedAt: now
         };
 
+        // Persist so headless runners (which build a fresh service container
+        // per run) can load the temporary suite by id, and register it in the
+        // in-memory map so the originating host can open it immediately.
+        await this.saveSuiteToDisk(suite);
+        this.suites.set(suite.id, suite);
+
         return suite;
     }
 
@@ -509,6 +515,9 @@ export class TestSuiteService implements ITestSuiteService {
             createdAt: now,
             updatedAt: now
         };
+
+        await this.saveSuiteToDisk(suite);
+        this.suites.set(suite.id, suite);
 
         return suite;
     }

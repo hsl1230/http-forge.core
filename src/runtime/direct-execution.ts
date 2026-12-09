@@ -347,7 +347,10 @@ export async function runCollection(options: RunCollectionOptions): Promise<unkn
       include: options.include,
       reporters: options.reporters,
       concurrency: options.concurrency,
-      variables: options.variables
+      variables: options.variables,
+      onConsoleOutput: options.onConsoleOutput,
+      observer: options.observer,
+      abortSignal: options.abortSignal
     }, 'collection');
   } catch (err) {
     throw err;
