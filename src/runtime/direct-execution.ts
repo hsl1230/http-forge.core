@@ -25,6 +25,7 @@ import { ResultStorageService } from '../infrastructure/test-suite/result-storag
 import type { Collection } from '../types/collection';
 import type { TestSuite } from '../infrastructure/test-suite/interfaces';
 import { TestSuiteStore } from '../infrastructure/test-suite/test-suite-store';
+import * as path from 'path';
 import type { ExecutionResult } from '../types/types';
 import {
   findRequestInCollection,
@@ -60,6 +61,8 @@ import type {
   RunSuitesOptions
 } from './runtime-contracts';
 import { SuiteExecutor } from './suite-executor';
+import { discoverHookChain, loadSuiteFromFile, resolveHookPath } from '../infrastructure/test-suite/hook-discovery';
+import { materializeEmbeddedRequests } from '../infrastructure/test-suite/external-content';
 
 /**
  * Resolve the target collection from run options, accepting either an exact
@@ -385,6 +388,54 @@ export async function runFolder(
 }
 
 /**
+ * Build composite run nodes with folder-level hook bracketing (deduped).
+ * Setups fire root-first, teardowns leaf-first, each at most once per folder.
+ */
+function buildCompositeNodesWithHooks(suites: any[], suitesDir: string): any[] {
+  const byFolder = new Map<string, any[]>();
+  for (const s of suites) {
+    const f = s.folderPath || '';
+    if (!byFolder.has(f)) byFolder.set(f, []);
+    byFolder.get(f)!.push(s);
+  }
+  const allFolders = new Set<string>();
+  for (const f of byFolder.keys()) {
+    let cur = f;
+    while (cur) { allFolders.add(cur); const i = cur.lastIndexOf('/'); cur = i === -1 ? '' : cur.slice(0, i); }
+    allFolders.add('');
+  }
+  const nodes: any[] = [];
+  function runFolder(folder: string) {
+    const setup = resolveHookPath(suitesDir, folder, '_setup');
+    if (setup) nodes.push({ type: 'suite', name: '_setup', suitePath: setup, enabled: true });
+    const children = [...allFolders].filter(f => {
+      if (f === folder) return false;
+      const parent = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : '';
+      return parent === folder;
+    }).sort();
+    for (const c of children) runFolder(c);
+    const suitesHere = (byFolder.get(folder) || []).sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
+    for (const s of suitesHere) {
+      const suiteDir = s.suiteDirOverride ?? resolveSuiteDirectory(suitesDir, s);
+      nodes.push({
+        type: 'block',
+        name: s.name,
+        continueOnError: true,
+        enabled: true,
+        nodes: [
+          { type: 'script', name: 'Isolate: reset shared state', phase: 'pre', script: ['pm.variables.clear();', 'pm.cookies.clear();'], enabled: true },
+          ...materializeEmbeddedRequests(materializeExternalContent((s.nodes ?? []) as any[], suiteDir, s.scripts), suiteDir),
+        ],
+      });
+    }
+    const teardown = resolveHookPath(suitesDir, folder, '_teardown');
+    if (teardown) nodes.push({ type: 'suite', name: '_teardown', suitePath: teardown, enabled: true });
+  }
+  runFolder('');
+  return nodes;
+}
+
+/**
  * Execute multiple test suites as a single combined run.
  * Suites are wrapped in block nodes (one per suite) so results are grouped.
  * Returns typed result; never calls process.exit.
@@ -413,12 +464,17 @@ export async function runSuites(options: RunSuitesOptions): Promise<unknown> {
         throw new Error('No suites found for the given IDs');
     }
 
-    // Build composite suite: one block node per suite
-    const compositeSuite: TestSuite = buildCompositeSuite(
-        suites,
-        options.name ?? suites.map(s => s.name).join(' + '),
-        suitesDir
-    );
+    // Build composite suite with folder-level hook bracketing (deduped).
+    const compositeNodes = buildCompositeNodesWithHooks(suites, suitesDir);
+    const compositeSuite: TestSuite = {
+        id: buildCompositeSuiteId(suites.map((s) => s.id)),
+        name: options.name ?? suites.map(s => s.name).join(' + '),
+        nodes: compositeNodes as any,
+        config: { iterations: 1, delayBetweenRequests: 0, stopOnError: false, readFromSharedSession: false, writeToSharedSession: false, loadPersistedEnvironmentValues: false, usePersistentCookieJar: false } as any,
+        isTemporary: true,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+    } as any;
     // apply runtime config overrides
     compositeSuite.config = {
         iterations: options.iterations ?? 1,
@@ -485,7 +541,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<unknown> {
     suiteStore.setSuite(suite);
     suiteStore.setSuiteDir(suiteDir);
 
-    return new SuiteExecutor(container, suiteDir, suiteStore).execute(suite, {
+    const args = {
       environment: options.environment,
       iterations: options.iterations,
       stopOnError: options.stopOnError,
@@ -501,7 +557,33 @@ export async function runSuite(options: RunSuiteOptions): Promise<unknown> {
       onConsoleOutput: options.onConsoleOutput,
       observer: options.observer,
       maxNodeLoopIterations: options.maxNodeLoopIterations
-    }, 'suite');
+    };
+
+    // Folder-level hook suites: bracket the suite with its hook chain.
+    const { setups, teardowns } = discoverHookChain(suitesDir, suite.folderPath || '');
+    let primaryResult: unknown;
+    try {
+      for (const setupPath of setups) {
+        const hookSuite = loadSuiteFromFile(setupPath);
+        if (!hookSuite) continue;
+        const hookStore = new TestSuiteStore(container.collection);
+        hookStore.setSuite(hookSuite);
+        hookStore.setSuiteDir(path.dirname(setupPath));
+        await new SuiteExecutor(container, path.dirname(setupPath), hookStore).execute(hookSuite, args, 'suite');
+        console.log('[DEBUG runSuite] setup executed');
+      }
+      primaryResult = await new SuiteExecutor(container, suiteDir, suiteStore).execute(suite, args, 'suite');
+    } finally {
+      for (const teardownPath of teardowns) {
+        const hookSuite = loadSuiteFromFile(teardownPath);
+        if (!hookSuite) continue;
+        const hookStore = new TestSuiteStore(container.collection);
+        hookStore.setSuite(hookSuite);
+        hookStore.setSuiteDir(path.dirname(teardownPath));
+        await new SuiteExecutor(container, path.dirname(teardownPath), hookStore).execute(hookSuite, args, 'suite');
+      }
+    }
+    return primaryResult;
   } catch (err) {
     throw err;
   } finally {

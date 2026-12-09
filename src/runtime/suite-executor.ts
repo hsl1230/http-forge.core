@@ -237,6 +237,7 @@ export class SuiteExecutor {
     const flowRunner = new SuiteFlowRunner({
       abortSignal: abortCtrl.signal,
       suiteDir,
+      suitesDir: container.config?.getSuitesPath?.() ?? '',
       maxNodeLoopIterations,
       state: flowState,
       scriptRunner,

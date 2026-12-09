@@ -127,6 +127,15 @@ export interface SuiteScriptNode extends SuiteFlowNodeBase {
     phase?: 'pre' | 'post';
 }
 
+/**
+ * External suite block — references and executes another suite file by path.
+ */
+export interface SuiteSuiteNode extends SuiteFlowNodeBase {
+    type: 'suite';
+    /** Path to the external suite file, relative to the suites directory or absolute. */
+    suitePath: string;
+}
+
 export type SuiteFlowNode =
     | SuiteRequestNode
     | SuiteBlockNode
@@ -134,7 +143,8 @@ export type SuiteFlowNode =
     | SuiteSwitchNode
     | SuiteForNode
     | SuiteWhileNode
-    | SuiteScriptNode;
+    | SuiteScriptNode
+    | SuiteSuiteNode;
 
 /**
  * Test Suite run configuration

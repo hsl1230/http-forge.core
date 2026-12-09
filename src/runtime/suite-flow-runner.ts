@@ -26,6 +26,7 @@ export type NodeExecutionOutcome = {
 export interface SuiteFlowRunnerDeps {
   abortSignal: AbortSignal;
   suiteDir?: string;
+  suitesDir?: string;
   maxNodeLoopIterations: number;
   state: SuiteRunState;
   scriptRunner: SuiteScriptRunner;
@@ -102,6 +103,33 @@ export class SuiteFlowRunner {
             blockName: accumulatedBlockLabel || d.safeNodeName(node),
             error: normalized,
           });
+          if (shouldContinue) return {};
+        }
+        throw normalized;
+      }
+    }
+
+    if (type === 'suite') {
+      const ref = String(node.suitePath ?? '').replace(/\\/g, '/').replace(/^\.\//, '');
+      const suitesRoot = d.suitesDir || (d.suiteDir ? path.dirname(d.suiteDir) : '');
+      const suiteFilePath = path.isAbsolute(ref)
+        ? ref
+        : path.join(suitesRoot, ref.endsWith('.suite.json') ? ref : `${ref}.suite.json`);
+      let suiteNodes: any[] = [];
+      try {
+        if (fs.existsSync(suiteFilePath)) {
+          const data = JSON.parse(fs.readFileSync(suiteFilePath, 'utf-8'));
+          suiteNodes = Array.isArray(data?.nodes) ? data.nodes : [];
+        }
+      } catch {
+        // Fall through — execute with no nodes
+      }
+      try {
+        return await this.executeNodes(iter, suiteNodes, blockLabel);
+      } catch (error) {
+        const normalized = error instanceof Error ? error : new Error(String(error));
+        if (node.continueOnError === true && d.onBlockError) {
+          const shouldContinue = d.onBlockError({ blockName: d.safeNodeName(node), error: normalized });
           if (shouldContinue) return {};
         }
         throw normalized;
