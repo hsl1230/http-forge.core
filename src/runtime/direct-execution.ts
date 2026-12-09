@@ -234,6 +234,15 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
     const responseHeaders = getRedactedResponseHeaders(result.response?.headers);
     const responseCookies = getRedactedCookies(result.response?.cookies);
 
+    // Aggregate script console output so callers (CLI runner, MCP) can display it.
+    const scriptConsoleOutput = [
+      ...(result.preScriptResult?.consoleOutput ?? []),
+      ...(result.postScriptResult?.consoleOutput ?? []),
+    ];
+    if (scriptConsoleOutput.length > 0) {
+      result.consoleOutput = scriptConsoleOutput;
+    }
+
     return {
       request: found.request.name,
       executedRequest: result.executedRequest,
