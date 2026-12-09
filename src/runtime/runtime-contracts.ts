@@ -15,6 +15,7 @@ import type { ConsoleOutputCallback } from '../infrastructure/execution/collecti
 import type { ICookieJar } from '../infrastructure/script/interfaces';
 import type { RequestScripts, RequestSettings } from '../types/types';
 import type { ISuiteRunObserver } from './suite-run-observer';
+import type { ServiceContainer } from '../di/service-container';
 
 // ============================================================
 // Embeddable MCP Runtime
@@ -132,6 +133,17 @@ export interface RunRequestOptions {
 
   /** Extra response fields to include: headers, cookies, tests, consoleOutput, report */
   include?: string[];
+
+  /** Optional shared cookie jar for cross-request cookie persistence. */
+  cookieJar?: ICookieJar;
+
+  /**
+   * Optional pre-built service container to reuse instead of bootstrapping a new
+   * one. Long-lived hosts (the CLI viewer, the VS Code extension) pass their
+   * container so warm clients — cloud SDK auth channels, module loaders, etc. —
+   * survive across runs. When omitted, a container is created and disposed here.
+   */
+  container?: ServiceContainer;
 
   /** Additional machine-readable reports to generate, e.g. ['junit'] */
   reporters?: string[];

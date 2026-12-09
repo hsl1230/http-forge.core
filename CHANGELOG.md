@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - AI artifact proposals (`AiProposalService`) with deterministic validators for OpenAPI, suites, assertions, environments, docs, and requests; collection enhancement validates generated post-response scripts before applying them.
 - AI assertion repair proposals (`proposeAssertionRepair`); `heal_assertions` accepts `draft: true` to return a validated repair draft when an AI provider is configured.
 - `runRequest` overrides for `method`, `url`, `scripts`, and `settings`, enabling interactive runners to edit a request for one run without mutating the collection.
+- `runRequest` accepts an optional `container` and `cookieJar`, so long-lived hosts reuse one service container and share warm clients (cloud secret SDKs, module loaders) and cookies across runs instead of re-bootstrapping per request.
 - `runCollection` accepts `observer`, `onConsoleOutput`, and `abortSignal`, matching suite runs so hosts can stream live progress, per-request results, script logs, and stop a run.
 
 ### Fixed

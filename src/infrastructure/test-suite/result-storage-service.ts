@@ -252,6 +252,7 @@ export class ResultStorageService implements IResultStorageService {
             m: HTTP_METHOD_MAP[result.executedRequest.method.toUpperCase()] ?? 0,
             s: result.response.status,
             d: result.duration,
+            ht: result.response.time ?? result.duration,
             p: result.passed,
             ...(warned ? { w: true } : {}),
             ap: assertionsPassed,
@@ -279,7 +280,7 @@ export class ResultStorageService implements IResultStorageService {
         if (!this.requestDurations[result.requestId]) {
             this.requestDurations[result.requestId] = [];
         }
-        this.requestDurations[result.requestId].push(result.duration);
+        this.requestDurations[result.requestId].push(result.response?.time ?? result.duration);
 
         // 6. Track recent errors
         if (!result.passed) {
@@ -589,11 +590,13 @@ export class ResultStorageService implements IResultStorageService {
         const stats = this.currentManifest.stats;
         const reqStats = this.currentManifest.requestStats;
 
+        const httpDuration = result.response?.time ?? result.duration;
+
         // Update overall stats
         stats.totalRequests++;
-        stats.totalDuration += result.duration;
-        stats.minDuration = Math.min(stats.minDuration, result.duration);
-        stats.maxDuration = Math.max(stats.maxDuration, result.duration);
+        stats.totalDuration += httpDuration;
+        stats.minDuration = Math.min(stats.minDuration, httpDuration);
+        stats.maxDuration = Math.max(stats.maxDuration, httpDuration);
 
         const warned = isWarnedResult(result);
         if (result.passed && warned) {
@@ -621,9 +624,9 @@ export class ResultStorageService implements IResultStorageService {
 
         const rs = reqStats[result.requestId];
         rs.count++;
-        rs.totalDuration += result.duration;
-        rs.minDuration = Math.min(rs.minDuration, result.duration);
-        rs.maxDuration = Math.max(rs.maxDuration, result.duration);
+        rs.totalDuration += httpDuration;
+        rs.minDuration = Math.min(rs.minDuration, httpDuration);
+        rs.maxDuration = Math.max(rs.maxDuration, httpDuration);
 
         if (result.passed && warned) {
             rs.warned++;

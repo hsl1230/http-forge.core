@@ -123,7 +123,8 @@ function resolveFolderForRun(
  * Returns typed result; never calls process.exit.
  */
 export async function runRequest(options: RunRequestOptions): Promise<unknown> {
-  const container = createNodeContainer(options.workspaceFolder);
+  const ownsContainer = !options.container;
+  const container = options.container ?? createNodeContainer(options.workspaceFolder);
   const include = options.include ?? [];
   const reporters = options.reporters ?? [];
   const wantJUnit = reporters.includes('junit');
@@ -182,7 +183,7 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
       folderScriptsChain: found.folderScriptsChain,
       collectionName: collection.name,
       collectionAuth: collection.auth,
-      cookieJar: new InMemoryCookieJar(),
+      cookieJar: options.cookieJar ?? new InMemoryCookieJar(),
       webSocketClient: container.webSocketClient,
       socketIoClient: container.socketIoClient,
     });
@@ -235,9 +236,11 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
 
     return {
       request: found.request.name,
+      executedRequest: result.executedRequest,
       status: result.response?.status || 0,
       ok: isSuccessfulExecutionStatus(result.response?.status, execReq.requestType),
       duration: `${result.duration}ms`,
+      responseTime: result.response?.time ?? result.duration,
       body: tryParseJson(result.response?.body),
       allPassed: result.passed,
       warned: result.warned === true,
@@ -273,7 +276,7 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
     throw err;
   } finally {
     container.scriptExecutor?.endRun?.();
-    disposeContainerResources(container);
+    if (ownsContainer) disposeContainerResources(container);
   }
 }
 

@@ -40,6 +40,8 @@ export interface ResultSummary {
     s: number;
     /** Duration in ms (d) */
     d: number;
+    /** HTTP round-trip time in ms (ht) — excludes script execution */
+    ht?: number;
     /** Passed (p) */
     p: boolean;
     /** Warned request — passed with no failed assertions (w) */
