@@ -189,7 +189,7 @@ const CLIENT_RENDER_SCRIPT = `
     var reqBody = hasReq ? (embed ? body(rbVal) : omitted()) : '';
     var respBody = !embed ? omitted() : ((resp.body!==undefined && resp.body!==null) ? body(resp.body) : '<span class="dim">— no body —</span>');
     var reqMeta = meta({ method: req.method, url: req.url, query: req.query, params: req.params, bodyType: rbType, bodyFormat: rb && rb.format });
-    var respMeta = meta({ status: d.status, statusText: d.statusText, durationMs: d.duration, responseTimeMs: resp.time, responseSizeBytes: resp.size });
+    var respMeta = meta({ status: d.status, statusText: d.statusText, durationMs: (resp.time ?? d.duration), responseTimeMs: resp.time, responseSizeBytes: resp.size });
     var execMeta = meta({ timestamp: d.timestamp ? new Date(d.timestamp).toISOString() : undefined, nextRequest: d.nextRequest, visualizerTemplate: d.visualizerData && d.visualizerData.template, visualizerData: d.visualizerData && d.visualizerData.data });
     var counts = '<span class="assert-counts"><span class="pass">'+(e.ap||0)+' passed</span>'+((e.aw||0)>0?'<span class="warn-badge"> · '+e.aw+' warned</span>':'')+((e.af||0)>0?'<span class="fail"> · '+e.af+' failed</span>':'')+((e.as||0)>0?'<span class="skip-badge"> · '+e.as+' skipped</span>':'')+'</span>';
     var assertSec = '<div class="detail-section"><div class="pane-section-title">Assertions '+counts+'</div>'+asserts(d)+'</div>';
@@ -489,11 +489,11 @@ export class HtmlReportGenerator {
                 existing.ap += (s.ap ?? 0);
                 existing.af += (s.af ?? 0);
                 existing.aw += (s.aw ?? 0);
-                existing.durations.push(s.d);
+                existing.durations.push(s.ht ?? s.d);
             } else {
                 assertionStatsByReqId.set(s.r, {
                     name: s.n, fp: s.fp, gp: s.gp, gt: s.gt, cn: s.cn,
-                    ap: s.ap ?? 0, af: s.af ?? 0, aw: s.aw ?? 0, durations: [s.d]
+                    ap: s.ap ?? 0, af: s.af ?? 0, aw: s.aw ?? 0, durations: [s.ht ?? s.d]
                 });
             }
         }
@@ -535,10 +535,10 @@ export class HtmlReportGenerator {
         const statsRows = this.renderGroupedTimeline(dedupedSummaries, m, statsRowFor);
 
         // ── Timeline rows ────────────────────────────────────────────────
-        const maxDur = Math.max(...summaries.map(s => s.d), 1);
+        const maxDur = Math.max(...summaries.map(s => s.ht ?? s.d), 1);
         const timelineRowFor = (s: ResultSummary) => {
             const method = HTTP_METHOD_REVERSE[s.m] ?? 'GET';
-            const w = Math.max(2, Math.round((s.d / maxDur) * 100));
+            const w = Math.max(2, Math.round(((s.ht ?? s.d) / maxDur) * 100));
             const warned = isWarnedSummary(s);
             const cls = !s.p ? 'bar-fail' : (warned ? 'bar-warn' : 'bar-pass');
             const rowCls = !s.p ? ' class="row-fail"' : (warned ? ' class="row-warn"' : '');
@@ -550,7 +550,7 @@ export class HtmlReportGenerator {
             <td><span class="method method-${method.toLowerCase()}">${method}</span></td>
             <td><a href="#${anchor}" class="req-link">${escapeHtml(s.n)}</a></td>
             <td class="${statusClass(s.s)}">${s.s}</td>
-            <td>${fmtMs(s.d)}</td>
+            <td>${fmtMs(s.ht ?? s.d)}</td>
             <td><div class="bar-wrap"><div class="${cls}" style="width:${w}%"></div></div></td>
             <td class="${!s.p ? 'fail' : (warned ? 'warn' : 'pass')}">${!s.p ? '✗' : (warned ? '⚠' : '✓')}</td>
           </tr>`;
@@ -686,7 +686,7 @@ export class HtmlReportGenerator {
             const statusBadge = d
                 ? `<span class="${statusClass(d.status)} status-badge">${d.status} ${escapeHtml(d.statusText ?? '')}</span>`
                 : '';
-            const durationBadge = `<span class="dur-badge">${fmtMs(s.d)}</span>`;
+            const durationBadge = `<span class="dur-badge">${fmtMs(s.ht ?? s.d)}</span>`;
             const iterBadge = m.config.iterations > 1 ? `<span class="iter-badge">iter ${s.it}</span>` : '';
 
             // Store the heavy detail once as data; the browser builds it on expand.
@@ -728,7 +728,7 @@ export class HtmlReportGenerator {
             const statusBadge = d
                 ? `<span class="${statusClass(d.status)} status-badge">${d.status} ${escapeHtml(d.statusText ?? '')}</span>`
                 : `<span class="${statusClass(s.s)} status-badge">${s.s}</span>`;
-            const durationBadge = `<span class="dur-badge">${fmtMs(s.d)}</span>`;
+            const durationBadge = `<span class="dur-badge">${fmtMs(s.ht ?? s.d)}</span>`;
             const iterBadge = m.config.iterations > 1 ? `<span class="iter-badge">iter ${s.it}</span>` : '';
             const errorMsg = (d?.error ?? s.e) ? `<div class="fail-assert-error">⚠ ${escapeHtml(d?.error ?? s.e ?? '')}</div>` : '';
 
@@ -785,7 +785,7 @@ export class HtmlReportGenerator {
             const d = allDetails.get(key);
             const method = HTTP_METHOD_REVERSE[s.m] ?? 'GET';
             const anchor = `req-${s.i}-${s.it}`;
-            const durationBadge = `<span class="dur-badge">${fmtMs(s.d)}</span>`;
+            const durationBadge = `<span class="dur-badge">${fmtMs(s.ht ?? s.d)}</span>`;
             const iterBadge = m.config.iterations > 1 ? `<span class="iter-badge">iter ${s.it}</span>` : '';
             const isRequestSkip = s.s === 0 && s.p;
             const skipAssertions = d?.assertions?.filter(a => a.skipped) ?? [];

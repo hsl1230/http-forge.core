@@ -170,7 +170,7 @@ export class JUnitReportGenerator {
             groups.get(groupKey)!.cases.push({
                 name,
                 classname: [cn, fp].filter(Boolean).join('.') || manifest.suiteName || 'http-forge',
-                durationMs: s.d,
+                durationMs: s.ht ?? s.d,
                 status: s.s,
                 passed: s.p,
                 error: s.e ?? detail?.error ?? null,
