@@ -33,6 +33,20 @@ describe('applyOverrides', () => {
     expect(result.settings).toEqual({ timeout: 5000, followRedirects: true, strictSSL: false });
   });
 
+  it('accepts a canonical RequestBody override without rewriting it as raw', () => {
+    const result = applyOverrides(base, {
+      body: {
+        type: 'form-data',
+        content: [{ key: 'name', value: 'test', type: 'text', enabled: true }],
+      },
+    });
+
+    expect(result.body).toEqual({
+      type: 'form-data',
+      content: [{ key: 'name', value: 'test', type: 'text', enabled: true }],
+    });
+  });
+
   it('leaves the base request unchanged when no overrides are supplied', () => {
     const result = applyOverrides(base, {});
     expect(result).toEqual(base);

@@ -13,7 +13,7 @@
 import type { ResolutionInfo } from './ref-resolver';
 import type { ConsoleOutputCallback } from '../infrastructure/execution/collection-request-executor-interfaces';
 import type { ICookieJar } from '../infrastructure/script/interfaces';
-import type { RequestScripts, RequestSettings } from '../types/types';
+import type { RequestBody, RequestScripts, RequestSettings } from '../types/types';
 import type { ISuiteRunObserver } from './suite-run-observer';
 import type { ServiceContainer } from '../di/service-container';
 
@@ -116,8 +116,8 @@ export interface RunRequestOptions {
   /** Override query parameters */
   query?: Record<string, string>;
 
-  /** Replace request body (JSON string) */
-  body?: string;
+  /** Replace request body (JSON string or canonical RequestBody override). */
+  body?: string | RequestBody;
 
   /** Override the HTTP method (e.g. POST). */
   method?: string;

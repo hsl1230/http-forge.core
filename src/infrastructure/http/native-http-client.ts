@@ -224,6 +224,34 @@ export class NodeHttpClient implements IHttpClient {
                 requestBody = request.body;
             } else if (request.body instanceof URLSearchParams) {
                 requestBody = request.body.toString();
+            } else if (typeof FormData !== 'undefined' && request.body instanceof FormData) {
+                const boundary = `----HttpForgeBoundary${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+                const chunks: Buffer[] = [];
+                for (const [name, value] of request.body.entries()) {
+                    const safeName = String(name).replace(/["\r\n]/g, '');
+                    chunks.push(Buffer.from(`--${boundary}\r\n`));
+                    if (typeof value === 'string') {
+                        chunks.push(Buffer.from(
+                            `Content-Disposition: form-data; name="${safeName}"\r\n\r\n${value}\r\n`,
+                        ));
+                    } else {
+                        const file = value as File;
+                        const fileName = String(file.name || 'blob').replace(/["\r\n]/g, '');
+                        const contentType = file.type || 'application/octet-stream';
+                        const bytes = typeof file.arrayBuffer === 'function'
+                            ? Buffer.from(await file.arrayBuffer())
+                            : Buffer.from(String(value));
+                        chunks.push(Buffer.from(
+                            `Content-Disposition: form-data; name="${safeName}"; filename="${fileName}"\r\n` +
+                            `Content-Type: ${contentType}\r\n\r\n`,
+                        ));
+                        chunks.push(bytes, Buffer.from('\r\n'));
+                    }
+                }
+                chunks.push(Buffer.from(`--${boundary}--\r\n`));
+                requestBody = Buffer.concat(chunks);
+                (requestOptions.headers as Record<string, string>)['Content-Type'] =
+                    `multipart/form-data; boundary=${boundary}`;
             } else if (typeof request.body === 'object') {
                 requestBody = JSON.stringify(request.body);
             } else {
