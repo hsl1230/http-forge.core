@@ -118,7 +118,7 @@ export function assertValidSuitePlan(nodes: any[], suitesDir: string): void {
             if (!node || typeof node !== 'object') continue;
 
             if (String(node.type ?? '').toLowerCase() === 'suite') {
-                const raw = String(node.suiteRef ?? node.suitePath ?? '').trim();
+                const raw = String(node.suiteRef ?? '').trim();
                 if (!raw) {
                     throw new Error('Suite node is missing "suiteRef"');
                 }

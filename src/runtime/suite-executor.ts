@@ -146,7 +146,7 @@ export class SuiteExecutor {
     assertValidSuitePlan(rootNodes, suitesRoot);
 
     const loadReferencedSuiteNodes = (node: any): any[] | undefined => {
-      const ref = String(node?.suiteRef ?? node?.suitePath ?? '').trim();
+      const ref = String(node?.suiteRef ?? '').trim();
       const resolved = resolveSuiteRef(suitesRoot, ref);
       if (!resolved) return undefined;
       const data = loadSuiteFromFile(resolved.filePath);

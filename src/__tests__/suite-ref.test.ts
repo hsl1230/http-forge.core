@@ -9,6 +9,7 @@ import {
     suiteRefForSuite,
     suiteRefFromFilePath,
 } from '../infrastructure/test-suite/suite-ref';
+import { migrateLegacyNodeScripts } from '../infrastructure/test-suite/legacy-node-scripts';
 
 function writeSuite(filePath: string, nodes: any[] = [], name = 'Suite'): void {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -126,5 +127,25 @@ describe('suite references', () => {
         writeSuite(path.join(suitesDir, 'b', 'suite.json'), [{ type: 'request', request: { requestId: 'r' } }]);
 
         expect(() => assertValidSuitePlan([{ type: 'suite', suiteRef: 'a' }], suitesDir)).not.toThrow();
+    });
+
+    it('migrates legacy suitePath nodes to suiteRef on load', () => {
+        const nodes = migrateLegacyNodeScripts([
+            { type: 'suite', name: 'Legacy', suitePath: 'sanity/legacy' },
+            { type: 'suite', name: 'Modern', suiteRef: 'sanity/modern' },
+            { type: 'suite', name: 'Both', suiteRef: 'sanity/keep', suitePath: 'sanity/drop' },
+            {
+                type: 'block',
+                name: 'Nested',
+                nodes: [{ type: 'suite', name: 'Inner', suitePath: 'sanity/inner' }],
+            },
+        ]) as any[];
+
+        expect(nodes[0]).toMatchObject({ type: 'suite', suiteRef: 'sanity/legacy' });
+        expect(nodes[0].suitePath).toBeUndefined();
+        expect(nodes[1]).toMatchObject({ type: 'suite', suiteRef: 'sanity/modern' });
+        expect(nodes[2]).toMatchObject({ type: 'suite', suiteRef: 'sanity/keep' });
+        expect(nodes[2].suitePath).toBeUndefined();
+        expect(nodes[3].nodes[0]).toMatchObject({ type: 'suite', suiteRef: 'sanity/inner' });
     });
 });

@@ -10,6 +10,7 @@ import { evaluateExpression } from '../utils/expression-evaluator';
 import { loadSuiteFromFile } from '../infrastructure/test-suite/hook-discovery';
 import { materializeEmbeddedRequests, materializeExternalContent } from '../infrastructure/test-suite/external-content';
 import { resolveSuiteRef } from '../infrastructure/test-suite/suite-ref';
+import { migrateLegacyNodeScripts } from '../infrastructure/test-suite/legacy-node-scripts';
 import { toResponseContext } from './suite-node-context';
 import {
   isRequestNode,
@@ -87,7 +88,7 @@ export class SuiteFlowRunner {
           const blockPath = path.join(d.suiteDir, blockRef);
           if (fs.existsSync(blockPath)) {
             const blockData = JSON.parse(fs.readFileSync(blockPath, 'utf-8'));
-            blockNodes = blockData.nodes || [];
+            blockNodes = migrateLegacyNodeScripts(blockData.nodes);
           }
         } catch {
           // Fall through — execute with in-memory nodes
@@ -113,7 +114,7 @@ export class SuiteFlowRunner {
     }
 
     if (type === 'suite') {
-      const ref = String(node.suiteRef ?? node.suitePath ?? '').trim();
+      const ref = String(node.suiteRef ?? '').trim();
       const suitesRoot = d.suitesDir || (d.suiteDir ? path.dirname(d.suiteDir) : '');
       const resolved = resolveSuiteRef(suitesRoot, ref);
       if (!resolved) {

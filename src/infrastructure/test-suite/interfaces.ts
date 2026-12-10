@@ -137,11 +137,9 @@ export interface SuiteSuiteNode extends SuiteFlowNodeBase {
      * Path to the target suite, relative to the suites root, without file
      * extension. Resolves both `<ref>/suite.json` (preferred) and
      * `<ref>.suite.json`. Absolute paths are accepted for planner-generated
-     * hook wrappers.
+     * hook wrappers. Legacy `suitePath` values are migrated on load.
      */
     suiteRef?: string;
-    /** @deprecated Use `suiteRef`. Absolute or suites-root-relative file path. */
-    suitePath?: string;
     /**
      * Composite-planner internal: reset `pm.variables`/`pm.cookies` before the
      * referenced suite runs (folder-hooks §3.5). Not set on hand-authored nodes.

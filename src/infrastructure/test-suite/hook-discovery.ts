@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { migrateLegacyNodeScripts } from './legacy-node-scripts';
 
 /**
  * Resolve a hook suite file path at a given folder level, supporting both

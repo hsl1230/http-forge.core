@@ -11,6 +11,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { loadEmbeddedRequest } from './embedded-request';
+import { migrateLegacyNodeScripts } from './legacy-node-scripts';
 import type { TestSuite } from './interfaces';
 
 /**
@@ -186,7 +187,7 @@ export function persistExternalContent(
                 if ((!node.nodes || node.nodes.length === 0) && fs.existsSync(blockPath)) {
                     try {
                         const blockData = JSON.parse(fs.readFileSync(blockPath, 'utf-8'));
-                        node.nodes = blockData.nodes || [];
+                        node.nodes = migrateLegacyNodeScripts(blockData.nodes);
                     } catch {
                         // ignore
                     }
