@@ -421,7 +421,7 @@ export type {
 // ============================================================
 export { materializeExternalContent, persistExternalContent, resolveSuiteDirectory, normalizeBlockRef, normalizeScriptRef } from './infrastructure/test-suite/external-content';
 export { buildCompositeSuite, buildCompositeSuiteId, buildCompositeNodes } from './infrastructure/test-suite/composite-plan';
-export { resolveSuiteRef, suiteRefForSuite, assertValidSuitePlan, loadSuiteReferencePreview } from './infrastructure/test-suite/suite-ref';
+export { resolveSuiteRef, suiteRefForSuite, isHookSuiteRef, assertValidSuitePlan, loadSuiteReferencePreview } from './infrastructure/test-suite/suite-ref';
 export { migrateLegacyNodeScripts } from './infrastructure/test-suite/legacy-node-scripts';
 export { toExecutionRequest } from './runtime/execution-helpers';
 export { HtmlReportGenerator } from './infrastructure/test-suite/html-report-generator';
