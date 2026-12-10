@@ -73,7 +73,10 @@ export function countEligibleRequests(nodes: any[], filter?: string[]): number {
   return count;
 }
 
-export function estimateEnabledRequestNodes(nodes: any[]): number {
+export function estimateEnabledRequestNodes(
+  nodes: any[],
+  resolveSuiteNodes?: (node: any) => any[] | undefined
+): number {
   let count = 0;
   for (const node of nodes || []) {
     if (!node || typeof node !== 'object' || node.enabled === false) continue;
@@ -82,14 +85,19 @@ export function estimateEnabledRequestNodes(nodes: any[]): number {
       continue;
     }
     const type = typeof node.type === 'string' ? node.type.toLowerCase() : '';
+    if (type === 'suite') {
+      const referenced = resolveSuiteNodes?.(node);
+      count += estimateEnabledRequestNodes(referenced ?? [], resolveSuiteNodes);
+      continue;
+    }
     if (type === 'if') {
-      const branchCounts: number[] = [estimateEnabledRequestNodes(resolveChildren(node, ['then', 'nodes', 'body']))];
+      const branchCounts: number[] = [estimateEnabledRequestNodes(resolveChildren(node, ['then', 'nodes', 'body']), resolveSuiteNodes)];
       if (Array.isArray(node.elseif)) {
         for (const branch of node.elseif) {
-          branchCounts.push(estimateEnabledRequestNodes(resolveChildren(branch, ['then', 'nodes', 'body'])));
+          branchCounts.push(estimateEnabledRequestNodes(resolveChildren(branch, ['then', 'nodes', 'body']), resolveSuiteNodes));
         }
       }
-      branchCounts.push(estimateEnabledRequestNodes(resolveChildren(node, ['else', 'elseNodes'])));
+      branchCounts.push(estimateEnabledRequestNodes(resolveChildren(node, ['else', 'elseNodes']), resolveSuiteNodes));
       count += Math.max(...branchCounts, 0);
       continue;
     }
@@ -97,15 +105,15 @@ export function estimateEnabledRequestNodes(nodes: any[]): number {
       const branchCounts: number[] = [];
       if (Array.isArray(node.cases)) {
         for (const caseNode of node.cases) {
-          branchCounts.push(estimateEnabledRequestNodes(resolveChildren(caseNode, ['then', 'nodes', 'body'])));
+          branchCounts.push(estimateEnabledRequestNodes(resolveChildren(caseNode, ['then', 'nodes', 'body']), resolveSuiteNodes));
         }
       }
-      branchCounts.push(estimateEnabledRequestNodes(resolveChildren(node, ['default', 'defaultNodes'])));
+      branchCounts.push(estimateEnabledRequestNodes(resolveChildren(node, ['default', 'defaultNodes']), resolveSuiteNodes));
       count += Math.max(...branchCounts, 0);
       continue;
     }
     if (type === 'while' || type === 'for') {
-      const perLoop = estimateEnabledRequestNodes(resolveChildren(node, ['then', 'nodes', 'body']));
+      const perLoop = estimateEnabledRequestNodes(resolveChildren(node, ['then', 'nodes', 'body']), resolveSuiteNodes);
       const configured = Number(node.maxIterations);
       const loopIterations = Number.isFinite(configured) && configured > 0
         ? Math.max(1, Math.min(10_000, Math.floor(configured)))
@@ -113,7 +121,7 @@ export function estimateEnabledRequestNodes(nodes: any[]): number {
       count += perLoop * loopIterations;
       continue;
     }
-    count += estimateEnabledRequestNodes(resolveChildren(node, ['then', 'nodes', 'body']));
+    count += estimateEnabledRequestNodes(resolveChildren(node, ['then', 'nodes', 'body']), resolveSuiteNodes);
   }
   return count;
 }

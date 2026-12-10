@@ -15,7 +15,7 @@ import { runSuite } from '../runtime/direct-execution';
 import { createNodeContainer } from '../runtime/node-bootstrap';
 import { SuiteExecutor } from '../runtime/suite-executor';
 import type { ISuiteRunObserver } from '../runtime/suite-run-observer';
-import { buildCompositeSuite } from '../infrastructure/test-suite/external-content';
+import { buildCompositeSuite } from '../infrastructure/test-suite/composite-plan';
 
 interface FakeCollection {
     id: string;
@@ -228,6 +228,17 @@ describe('SuiteExecutor observer and flow hooks', () => {
         const collections = new Map<string, FakeCollection>();
         collections.set('col-1', makeCollection(requests));
         collectionsByWorkspace.set(workspace, collections);
+    }
+
+    // Composite plans reference suites by ref, so the referenced files must
+    // exist on disk for plan validation and execution.
+    function writeSuiteToDisk(workspace: string, suite: any): void {
+        const suitesDir = new ConfigService(workspace).getSuitesPath();
+        const suiteDir = suite.folderPath
+            ? path.join(suitesDir, ...String(suite.folderPath).split('/'), suite.id)
+            : path.join(suitesDir, suite.id);
+        fs.mkdirSync(suiteDir, { recursive: true });
+        fs.writeFileSync(path.join(suiteDir, 'suite.json'), JSON.stringify(suite, null, 2));
     }
 
     it('reports lifecycle events and applies data rows per iteration', async () => {
@@ -493,6 +504,7 @@ describe('SuiteExecutor observer and flow hooks', () => {
             nodes: [requestNode({ slug: 'a', requestId: 'A', name: 'A', method: 'GET' })],
         });
         seed(workspace, suite, [collectionRequest]);
+        writeSuiteToDisk(workspace, suite);
 
         const suitesDir = new ConfigService(workspace).getSuitesPath();
         const requestDir = path.join(suitesDir, suite.id, 'a');
@@ -538,6 +550,8 @@ describe('SuiteExecutor observer and flow hooks', () => {
             nodes: [requestNode({ slug: 'a', requestId: 'A', name: 'A', method: 'GET' })],
         });
         seed(workspace, goodSuite, [collectionRequest]);
+        writeSuiteToDisk(workspace, badSuite);
+        writeSuiteToDisk(workspace, goodSuite);
 
         const suitesDir = new ConfigService(workspace).getSuitesPath();
         const requestDir = path.join(suitesDir, goodSuite.id, 'a');

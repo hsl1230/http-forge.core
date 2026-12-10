@@ -7,6 +7,9 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { evaluateExpression } from '../utils/expression-evaluator';
+import { loadSuiteFromFile } from '../infrastructure/test-suite/hook-discovery';
+import { materializeEmbeddedRequests, materializeExternalContent } from '../infrastructure/test-suite/external-content';
+import { resolveSuiteRef } from '../infrastructure/test-suite/suite-ref';
 import { toResponseContext } from './suite-node-context';
 import {
   isRequestNode,
@@ -110,26 +113,46 @@ export class SuiteFlowRunner {
     }
 
     if (type === 'suite') {
-      const ref = String(node.suitePath ?? '').replace(/\\/g, '/').replace(/^\.\//, '');
+      const ref = String(node.suiteRef ?? node.suitePath ?? '').trim();
       const suitesRoot = d.suitesDir || (d.suiteDir ? path.dirname(d.suiteDir) : '');
-      const suiteFilePath = path.isAbsolute(ref)
-        ? ref
-        : path.join(suitesRoot, ref.endsWith('.suite.json') ? ref : `${ref}.suite.json`);
-      let suiteNodes: any[] = [];
-      try {
-        if (fs.existsSync(suiteFilePath)) {
-          const data = JSON.parse(fs.readFileSync(suiteFilePath, 'utf-8'));
-          suiteNodes = Array.isArray(data?.nodes) ? data.nodes : [];
-        }
-      } catch {
-        // Fall through — execute with no nodes
+      const resolved = resolveSuiteRef(suitesRoot, ref);
+      if (!resolved) {
+        // Plan validation should have caught this before execution.
+        throw new Error(`Suite reference not found: "${ref}"`);
       }
+
+      const data = loadSuiteFromFile(resolved.filePath);
+      const suiteName = typeof data?.name === 'string' ? data.name : '';
+      const suiteNodes = materializeEmbeddedRequests(
+        materializeExternalContent(Array.isArray(data?.nodes) ? data.nodes : [], resolved.dir, data?.scripts),
+        resolved.dir
+      );
+
+      // §3.5: composite plans reset pm.variables/pm.cookies between suites and
+      // hooks. Hand-authored suite nodes keep the shared scope (§5.3).
+      if (node.isolate === true) {
+        await d.scriptRunner.run(
+          ['pm.variables.clear();', 'pm.cookies.clear();'],
+          node,
+          iter,
+          'pre'
+        );
+      }
+
+      const nodeLabel = String(node.name ?? '').trim() || suiteName;
+      const accumulatedBlockLabel = nodeLabel
+        ? (blockLabel ? `${blockLabel}/${nodeLabel}` : nodeLabel)
+        : blockLabel;
+
       try {
-        return await this.executeNodes(iter, suiteNodes, blockLabel);
+        return await this.executeNodes(iter, suiteNodes, accumulatedBlockLabel);
       } catch (error) {
         const normalized = error instanceof Error ? error : new Error(String(error));
         if (node.continueOnError === true && d.onBlockError) {
-          const shouldContinue = d.onBlockError({ blockName: d.safeNodeName(node), error: normalized });
+          const shouldContinue = d.onBlockError({
+            blockName: accumulatedBlockLabel || d.safeNodeName(node),
+            error: normalized,
+          });
           if (shouldContinue) return {};
         }
         throw normalized;

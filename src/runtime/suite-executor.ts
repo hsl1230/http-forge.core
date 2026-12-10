@@ -34,6 +34,9 @@ import type { NodeExecutionOutcome } from './suite-flow-runner';
 import { createSuiteExpressionContext } from './suite-expression-context';
 import { buildSuiteRunOutput } from './suite-run-output';
 import { countEligibleRequests, estimateEnabledRequestNodes } from './suite-node-utils';
+import { loadSuiteFromFile } from '../infrastructure/test-suite/hook-discovery';
+import { materializeExternalContent } from '../infrastructure/test-suite/external-content';
+import { assertValidSuitePlan, resolveSuiteRef } from '../infrastructure/test-suite/suite-ref';
 
 /** A suite request resolved through a host-provided store (embedded copy, scripts, auth chains). */
 export interface ResolvedSuiteRequest {
@@ -137,6 +140,23 @@ export class SuiteExecutor {
         ? suite.requests.map((request: any) => ({ type: 'request', request }))
         : [];
 
+    // Folder-hooks spec §5.2: resolve/validate external suite references before
+    // any execution so missing refs, hook targets and cycles fail fast.
+    const suitesRoot = container.config?.getSuitesPath?.() ?? '';
+    assertValidSuitePlan(rootNodes, suitesRoot);
+
+    const loadReferencedSuiteNodes = (node: any): any[] | undefined => {
+      const ref = String(node?.suiteRef ?? node?.suitePath ?? '').trim();
+      const resolved = resolveSuiteRef(suitesRoot, ref);
+      if (!resolved) return undefined;
+      const data = loadSuiteFromFile(resolved.filePath);
+      return materializeExternalContent(
+        Array.isArray(data?.nodes) ? data.nodes : [],
+        resolved.dir,
+        data?.scripts
+      );
+    };
+
     const eligibleRequestCount = countEligibleRequests(rootNodes, filter);
 
     if (enforceMaxRequests) {
@@ -178,7 +198,7 @@ export class SuiteExecutor {
     // Set so duplicate names across iterations are counted only once
     const noAssertionNames = new Set<string>();
 
-    estimatedTotalRequests = estimateEnabledRequestNodes(rootNodes) * iterations;
+    estimatedTotalRequests = estimateEnabledRequestNodes(rootNodes, loadReferencedSuiteNodes) * iterations;
 
     const abortCtrl = new AbortController();
     const externalAbort = abortSignal;

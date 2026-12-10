@@ -128,12 +128,29 @@ export interface SuiteScriptNode extends SuiteFlowNodeBase {
 }
 
 /**
- * External suite block — references and executes another suite file by path.
+ * External suite block — references and executes another suite by path.
+ * See docs/developer/hf-folder-hooks-spec.html §5.
  */
 export interface SuiteSuiteNode extends SuiteFlowNodeBase {
     type: 'suite';
-    /** Path to the external suite file, relative to the suites directory or absolute. */
-    suitePath: string;
+    /**
+     * Path to the target suite, relative to the suites root, without file
+     * extension. Resolves both `<ref>/suite.json` (preferred) and
+     * `<ref>.suite.json`. Absolute paths are accepted for planner-generated
+     * hook wrappers.
+     */
+    suiteRef?: string;
+    /** @deprecated Use `suiteRef`. Absolute or suites-root-relative file path. */
+    suitePath?: string;
+    /**
+     * Composite-planner internal: reset `pm.variables`/`pm.cookies` before the
+     * referenced suite runs (folder-hooks §3.5). Not set on hand-authored nodes.
+     */
+    isolate?: boolean;
+    /** Composite-planner internal: a hook wrapper (`_setup`/`_teardown`). */
+    hook?: boolean;
+    /** Keep the composite run going when the referenced suite fails. */
+    continueOnError?: boolean;
 }
 
 export type SuiteFlowNode =
