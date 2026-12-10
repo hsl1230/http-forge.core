@@ -456,6 +456,7 @@ export { parsePostmanEnvironment } from './infrastructure/import-export/import-p
 export type { ImportedEnvironment } from './infrastructure/import-export/import-postman-environment';
 export {
     exportCollectionToRestClient,
+    renderCollectionAsRestClient,
     writeEnvFile, writeFolderItems, writeScriptFile
 } from './infrastructure/import-export/rest-client-export';
 
