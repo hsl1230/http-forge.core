@@ -419,7 +419,7 @@ export type {
 // ============================================================
 // Test Suite - Test suite management
 // ============================================================
-export { buildCompositeSuite, buildCompositeSuiteId, materializeExternalContent, persistExternalContent, resolveSuiteDirectory } from './infrastructure/test-suite/external-content';
+export { buildCompositeSuite, buildCompositeSuiteId, materializeExternalContent, persistExternalContent, resolveSuiteDirectory, normalizeBlockRef, normalizeScriptRef } from './infrastructure/test-suite/external-content';
 export { toExecutionRequest } from './runtime/execution-helpers';
 export { HtmlReportGenerator } from './infrastructure/test-suite/html-report-generator';
 export type {
