@@ -78,7 +78,10 @@ const external = [
 // and assertion gating in collection enhancement (~10 KB minified).
 // Raised to 840 KB (2026-12) for the AI assertion-repair proposal and the
 // optional validated draft in heal_assertions (~4 KB minified).
-const SIZE_BUDGET_BYTES = 840 * 1024;
+// Raised to 845 KB (2026-12) for OS trust-store parity: appending a user CA
+// (`HTTP_FORGE_CA_CERT` / `caPath`) to Node's bundled roots so corporate TLS
+// inspection works on Windows (~1 KB minified).
+const SIZE_BUDGET_BYTES = 845 * 1024;
 
 async function build() {
   const commonConfig = {

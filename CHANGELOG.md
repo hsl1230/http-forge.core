@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `runCollection` accepts `observer`, `onConsoleOutput`, and `abortSignal`, matching suite runs so hosts can stream live progress, per-request results, script logs, and stop a run.
 - Folder-level hook suites (`_setup` / `_teardown`, flat or directory format) bracket standalone and composite suite runs; hooks fire once per folder, setups root-first and teardowns leaf-first, and external-suite (`type: "suite"`) nodes execute referenced suite files inline.
 - `ResultSummary.ht` records HTTP round-trip time; run statistics and percentiles (manifest, HTML/JUnit reports) use HTTP time instead of total duration including script execution.
+- HTTP client accepts an extra trust anchor via `HTTP_FORGE_CA_CERT` (path to a PEM file) or a `tls.caPath` setting, **appended** to Node's bundled roots so corporate TLS-inspection roots work on Windows without breaking public hosts. `strictSSL` remains on by default.
 
 ### Fixed
 
