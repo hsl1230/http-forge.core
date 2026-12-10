@@ -10,6 +10,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { loadSuiteFromFile } from './hook-discovery';
+import { migrateLegacyNodeScripts } from './legacy-node-scripts';
+import { materializeExternalContent } from './external-content';
 
 export interface ResolvedSuiteRef {
     /** Canonical ref relative to the suites root, without extension. */
@@ -98,6 +100,39 @@ export function suiteRefForSuite(suite: { id: string; folderPath?: string }): st
 export function suiteRefFromFilePath(suitesDir: string, filePath: string): string {
     const rel = relativeTo(path.resolve(suitesDir), path.resolve(filePath));
     return rel.replace(/\.suite\.json$/, '').replace(/\/suite\.json$/, '');
+}
+
+export interface SuiteReferencePreview {
+    /** Canonical suites-root-relative ref. */
+    ref: string;
+    /** Referenced suite's display name. */
+    name: string;
+    /** Absolute path to the suite file. */
+    filePath: string;
+    /** Nodes ready for a read-only editor preview (external content resolved). */
+    nodes: any[];
+}
+
+/**
+ * Load a referenced suite for a read-only editor preview. Content is read
+ * fresh from disk and external blocks/scripts are materialized; nothing is
+ * cached or written back.
+ */
+export function loadSuiteReferencePreview(suitesDir: string, ref: string): SuiteReferencePreview | undefined {
+    const resolved = resolveSuiteRef(suitesDir, ref);
+    if (!resolved) return undefined;
+    const data = loadSuiteFromFile(resolved.filePath);
+    const nodes = materializeExternalContent(
+        Array.isArray(data?.nodes) ? data.nodes : [],
+        resolved.dir,
+        data?.scripts
+    );
+    return {
+        ref: resolved.ref,
+        name: typeof data?.name === 'string' && data.name ? data.name : resolved.ref,
+        filePath: resolved.filePath,
+        nodes: migrateLegacyNodeScripts(nodes) as any[],
+    };
 }
 
 /**

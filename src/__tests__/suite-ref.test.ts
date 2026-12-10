@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     assertValidSuitePlan,
     isHookSuiteRef,
+    loadSuiteReferencePreview,
     resolveSuiteRef,
     suiteRefForSuite,
     suiteRefFromFilePath,
@@ -147,5 +148,25 @@ describe('suite references', () => {
         expect(nodes[2]).toMatchObject({ type: 'suite', suiteRef: 'sanity/keep' });
         expect(nodes[2].suitePath).toBeUndefined();
         expect(nodes[3].nodes[0]).toMatchObject({ type: 'suite', suiteRef: 'sanity/inner' });
+    });
+
+    it('loads a read-only reference preview with external content resolved', () => {
+        const suitesDir = makeRoot();
+        writeSuite(
+            path.join(suitesDir, 'ref', 'suite.json'),
+            [{ type: 'block', name: 'External', storage: 'external', blockRef: 'blocks/x.block.json' }],
+            'Reference Suite'
+        );
+        fs.mkdirSync(path.join(suitesDir, 'ref', 'blocks'), { recursive: true });
+        fs.writeFileSync(
+            path.join(suitesDir, 'ref', 'blocks', 'x.block.json'),
+            JSON.stringify({ id: 'x', name: 'X', nodes: [{ type: 'script', name: 'Inner', script: 'pm.test("x", () => {});' }] })
+        );
+
+        const preview = loadSuiteReferencePreview(suitesDir, 'ref');
+        expect(preview?.ref).toBe('ref');
+        expect(preview?.name).toBe('Reference Suite');
+        expect(preview?.nodes[0].nodes[0]).toMatchObject({ type: 'script', name: 'Inner' });
+        expect(loadSuiteReferencePreview(suitesDir, 'missing')).toBeUndefined();
     });
 });
