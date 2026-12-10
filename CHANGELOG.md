@@ -17,10 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `runRequest` overrides for `method`, `url`, `scripts`, and `settings`, enabling interactive runners to edit a request for one run without mutating the collection.
 - `runRequest` accepts an optional `container` and `cookieJar`, so long-lived hosts reuse one service container and share warm clients (cloud secret SDKs, module loaders) and cookies across runs instead of re-bootstrapping per request.
 - `runCollection` accepts `observer`, `onConsoleOutput`, and `abortSignal`, matching suite runs so hosts can stream live progress, per-request results, script logs, and stop a run.
+- Folder-level hook suites (`_setup` / `_teardown`, flat or directory format) bracket standalone and composite suite runs; hooks fire once per folder, setups root-first and teardowns leaf-first, and external-suite (`type: "suite"`) nodes execute referenced suite files inline.
+- `ResultSummary.ht` records HTTP round-trip time; run statistics and percentiles (manifest, HTML/JUnit reports) use HTTP time instead of total duration including script execution.
 
 ### Fixed
 
 - Composite suite runs isolate a failing suite: script errors are recorded as suite-level failures (suite name + error) and the next suite runs unless the run-level `stopOnError` flag is set.
+- `runRequest` aggregates pre/post script `consoleOutput` into the returned result so hosts can render script logs.
+- `runRequest` returns `executedRequest` and the HTTP-only `responseTime`, letting callers persist history and display network time separately from script time.
 - HTML/JUnit/markdown result readers sanitize request ids exactly like the result writer, so requests with path/URL separators keep their embedded URL, headers, assertions, and response body in the HTML report; the report's `embed` flag is never set without detail data.
 
 ## 1.1.5 - 2026-12-04
