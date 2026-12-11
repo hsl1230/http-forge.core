@@ -50,10 +50,19 @@ export class ScriptExecutor implements IScriptExecutor {
         modulePaths: string[] = [],
         private readonly secretRegistry?: SecretResolverRegistry,
         private readonly scopeMode: 'shared' | 'isolated' = 'shared',
-        private readonly scriptTimeoutMs: number = 5000
+        private readonly scriptTimeoutMs: number = 5000,
+        private outputChannel?: { appendLine: (message: string) => void }
     ) {
         this.modulePaths = [...modulePaths];
-        this.baseModuleLoader = createModuleLoader(this.modulePaths);
+        this.baseModuleLoader = createModuleLoader(this.modulePaths, this.outputChannel ? { outputChannel: this.outputChannel } : undefined);
+    }
+
+    /**
+     * Wire an output channel so ModuleLoader diagnostics are written to it
+     * (in addition to the host console).
+     */
+    public setOutputChannel(channel: { appendLine: (message: string) => void } | undefined): void {
+        this.outputChannel = channel;
     }
 
     /**
@@ -62,7 +71,7 @@ export class ScriptExecutor implements IScriptExecutor {
      */
     public beginRun(): void {
         if (this.runDepth === 0) {
-            this.runModuleLoader = createModuleLoader(this.modulePaths);
+            this.runModuleLoader = createModuleLoader(this.modulePaths, this.outputChannel ? { outputChannel: this.outputChannel } : undefined);
             this.secretRegistry?.clearCache();
         }
         this.runDepth++;

@@ -180,6 +180,11 @@ export interface IScriptExecutor {
      * End a run-scoped module refresh boundary.
      */
     endRun?(): void;
+
+    /**
+     * Wire an output channel so ModuleLoader diagnostics are written to it.
+     */
+    setOutputChannel?(channel: { appendLine: (message: string) => void } | undefined): void;
 }
 
 /**
