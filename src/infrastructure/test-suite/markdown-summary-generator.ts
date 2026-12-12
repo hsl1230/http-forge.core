@@ -11,6 +11,7 @@
 import * as fsp from 'fs/promises';
 import type { Dirent } from 'fs';
 import * as path from 'path';
+import { getAssertionStatus, isWarnedSummary } from './assertion-status';
 import {
     FullResultDetails,
     HTTP_METHOD_REVERSE,
@@ -63,9 +64,10 @@ export class MarkdownSummaryGenerator {
 
         const summaries = await this.loadAllSummaries(runDir, manifest.totalIndexPages);
 
-        // Load full details only for failed requests (response bodies + assertion messages)
+        // Load full details for failed and warned requests (assertion messages).
         const failedSummaries = summaries.filter(s => !s.p);
-        const failedDetails = await this.loadDetails(runDir, failedSummaries);
+        const warnedSummaries = summaries.filter(isWarnedSummary);
+        const failedDetails = await this.loadDetails(runDir, [...failedSummaries, ...warnedSummaries]);
 
         // Try to load suite definition (if suitesPath was provided)
         let suiteDef: any = undefined;
@@ -80,7 +82,7 @@ export class MarkdownSummaryGenerator {
             }
         }
 
-        const md = this.buildMarkdown(manifest, summaries, failedSummaries, failedDetails, suiteId, suiteDef);
+        const md = this.buildMarkdown(manifest, summaries, failedSummaries, warnedSummaries, failedDetails, suiteId, suiteDef);
         const outputPath = path.join(runDir, 'run-summary.md');
         await fsp.writeFile(outputPath, md, 'utf-8');
         return outputPath;
@@ -166,15 +168,17 @@ export class MarkdownSummaryGenerator {
         manifest: RunManifest,
         summaries: ResultSummary[],
         failedSummaries: ResultSummary[],
+        warnedSummaries: ResultSummary[],
         failedDetails: Map<string, FullResultDetails>,
         suiteId: string,
         suiteDef?: any
     ): string {
         const total = summaries.length;
-        const passed = summaries.filter(s => s.p).length;
-        const failed = total - passed;
+        const warned = warnedSummaries.length;
+        const passed = summaries.filter(s => s.p && !isWarnedSummary(s)).length;
+        const failed = total - passed - warned;
         const totalDuration = summaries.reduce((a, s) => a + s.d, 0);
-        const passRate = total > 0 ? Math.round((passed / total) * 100) : 0;
+        const passRate = total > 0 ? Math.round(((passed + warned) / total) * 100) : 0;
 
         const lines: string[] = [];
 
@@ -202,6 +206,7 @@ export class MarkdownSummaryGenerator {
         lines.push(`|---|---|`);
         lines.push(`| Total Requests | ${total} |`);
         lines.push(`| ✅ Passed | ${passed} |`);
+        lines.push(`| ⚠️ Warned | ${warned} |`);
         lines.push(`| ❌ Failed | ${failed} |`);
         lines.push(`| Pass Rate | ${passRate}% |`);
         lines.push('');
@@ -274,8 +279,37 @@ export class MarkdownSummaryGenerator {
             });
         }
 
+        // ── Warned requests (detailed) ────────────────────────────────────────
+        if (warned > 0) {
+            lines.push(`## ⚠️ Warned Requests`);
+            lines.push('');
+            lines.push('> These requests passed, but contain warnings that may need attention.');
+            lines.push('');
+
+            warnedSummaries.forEach((s, idx) => {
+                const method = HTTP_METHOD_REVERSE[s.m] ?? String(s.m);
+                const detail = failedDetails.get(`${s.i}-${s.it}`);
+                const url = detail?.url ?? '';
+                lines.push(`### ${idx + 1}. ${s.n}`);
+                lines.push('');
+                lines.push(`**Request:** \`${method} ${url}\``);
+                lines.push(`**Response status:** ${s.s}`);
+                if (manifest.config?.iterations > 1) lines.push(`**Iteration:** ${s.it} of ${manifest.config.iterations}`);
+                lines.push('');
+
+                const warnedAssertions = (detail?.assertions ?? []).filter(a => getAssertionStatus(a) === 'warned');
+                if (warnedAssertions.length > 0) {
+                    lines.push(`**Warnings (${warnedAssertions.length}):**`);
+                    warnedAssertions.forEach(a => {
+                        lines.push(`- \`${a.name}\`` + (a.message ? ` → ${a.message}` : ''));
+                    });
+                    lines.push('');
+                }
+            });
+        }
+
         // ── Passed requests (brief list) ──────────────────────────────────────
-        const passedSummaries = summaries.filter(s => s.p);
+        const passedSummaries = summaries.filter(s => s.p && !isWarnedSummary(s));
         if (passedSummaries.length > 0) {
             lines.push(`## ✅ Passed Requests`);
             lines.push('');

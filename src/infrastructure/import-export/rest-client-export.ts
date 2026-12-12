@@ -99,6 +99,28 @@ export function writeFolderItems(items: CollectionItem[], dest: string, collecti
 }
 
 /**
+ * Render a whole collection as a single REST Client (.http) document.
+ *
+ * Downloads cannot represent the folder layout used by
+ * `exportCollectionAsRestClientFolder`, so requests are concatenated in
+ * depth-first file order, each preceded by its own `###` block header.
+ */
+export function renderCollectionAsRestClient(collection: Collection): string {
+    const blocks: string[] = [];
+    const walk = (items: CollectionItem[]): void => {
+        for (const item of items) {
+            if (item.type === 'folder') {
+                walk(item.items || []);
+            } else if (item.type === 'request') {
+                blocks.push(renderRequestFile(item, collection));
+            }
+        }
+    };
+    walk(collection.items || []);
+    return blocks.join('\n\n');
+}
+
+/**
  * Build request file contents for a single request.
  */
 function renderRequestFile(item: CollectionRequestItem, collection: Collection): string {

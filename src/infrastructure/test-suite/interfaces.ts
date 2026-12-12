@@ -4,6 +4,8 @@
  * Defines data structures for Test Suite functionality
  */
 
+import type { CollectionRequest } from '../../types/types';
+
 /**
  * Request reference within a Test Suite
  * References a request from a Collection with an optional embedded snapshot.
@@ -26,6 +28,11 @@ export interface SuiteRequest {
     enabled?: boolean;
     /** Optional description of what this request does in the suite */
     description?: string;
+    /**
+     * Runtime-only resolved copy of the suite's embedded request (including
+     * its scripts). Populated by `buildCompositeSuite`; never persisted.
+     */
+    embeddedRequest?: CollectionRequest;
 }
 
 /**
@@ -55,6 +62,12 @@ export interface SuiteBlockNode extends SuiteFlowNodeBase {
     storage?: 'inline' | 'external';
     /** External file reference (only when storage === 'external'). Relative to suite directory. */
     blockRef?: string;
+    /**
+     * Composite runs only: isolate a failure in this block (one wrapped suite),
+     * record it, and continue with the next block unless the run-level
+     * `stopOnError` flag is set.
+     */
+    continueOnError?: boolean;
 }
 
 export interface SuiteElseIfBranch {
@@ -114,6 +127,30 @@ export interface SuiteScriptNode extends SuiteFlowNodeBase {
     phase?: 'pre' | 'post';
 }
 
+/**
+ * External suite block — references and executes another suite by path.
+ * See docs/developer/hf-folder-hooks-spec.html §5.
+ */
+export interface SuiteSuiteNode extends SuiteFlowNodeBase {
+    type: 'suite';
+    /**
+     * Path to the target suite, relative to the suites root, without file
+     * extension. Resolves both `<ref>/suite.json` (preferred) and
+     * `<ref>.suite.json`. Absolute paths are accepted for planner-generated
+     * hook wrappers. Legacy `suitePath` values are migrated on load.
+     */
+    suiteRef?: string;
+    /**
+     * Composite-planner internal: reset `pm.variables`/`pm.cookies` before the
+     * referenced suite runs (folder-hooks §3.5). Not set on hand-authored nodes.
+     */
+    isolate?: boolean;
+    /** Composite-planner internal: a hook wrapper (`_setup`/`_teardown`). */
+    hook?: boolean;
+    /** Keep the composite run going when the referenced suite fails. */
+    continueOnError?: boolean;
+}
+
 export type SuiteFlowNode =
     | SuiteRequestNode
     | SuiteBlockNode
@@ -121,7 +158,8 @@ export type SuiteFlowNode =
     | SuiteSwitchNode
     | SuiteForNode
     | SuiteWhileNode
-    | SuiteScriptNode;
+    | SuiteScriptNode
+    | SuiteSuiteNode;
 
 /**
  * Test Suite run configuration
@@ -225,6 +263,8 @@ export interface RequestStatistics {
     passed: number;
     /** Number of failed executions */
     failed: number;
+    /** Number of warned executions (passed with no failed assertions) */
+    warned: number;
     /** Number of skipped executions */
     skipped: number;
     /** Minimum response time (ms) */
@@ -255,9 +295,11 @@ export interface RunSummary {
     passed: number;
     /** Number of failed requests */
     failed: number;
+    /** Number of warned requests (passed with no failed assertions) */
+    warned: number;
     /** Number of skipped requests */
     skipped: number;
-    /** Pass rate percentage */
+    /** Pass rate percentage — (passed + warned) / totalRequests */
     passRate: number;
     /** Total duration in milliseconds */
     duration: number;
@@ -321,7 +363,7 @@ export interface ITestSuiteService {
  */
 export interface IStatisticsService {
     /** Add a result and update statistics */
-    addResult(requestKey: string, requestName: string, duration: number, passed: boolean, skipped: boolean, error?: string): void;
+    addResult(requestKey: string, requestName: string, duration: number, passed: boolean, skipped: boolean, error?: string, warned?: boolean): void;
     
     /** Get current statistics */
     getStatistics(): RunStatistics;

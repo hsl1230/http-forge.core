@@ -10,7 +10,7 @@
 import type { ServiceContainer } from '../di/service-container';
 import { redactCookies, redactHeaders } from '../infrastructure/security/sensitive-data-redactor';
 import type { CollectionRequest } from '../types/collection';
-import type { ExecutionRequest, RequestAuth, RequestType } from '../types/types';
+import type { ExecutionRequest, RequestAuth, RequestBody, RequestScripts, RequestSettings, RequestType } from '../types/types';
 
 export function disposeContainerResources(container: ServiceContainer): void {
   const disposables: Array<unknown> = [
@@ -151,6 +151,18 @@ export function toExecutionRequest(req: CollectionRequest): ExecutionRequest {
   };
 }
 
+/** Normalize an object body override while rejecting malformed payloads. */
+function toBodyOverride(value: unknown): RequestBody | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (typeof record.type !== 'string') return undefined;
+  return {
+    type: record.type as RequestBody['type'],
+    ...(typeof record.format === 'string' ? { format: record.format as RequestBody['format'] } : {}),
+    content: record.content ?? null,
+  };
+}
+
 export function applyOverrides(base: ExecutionRequest, args: Record<string, unknown>): ExecutionRequest {
   const overridden = { ...base };
 
@@ -161,7 +173,24 @@ export function applyOverrides(base: ExecutionRequest, args: Record<string, unkn
     overridden.query = args.query as Record<string, string>;
   }
   if (args.body !== undefined) {
-    overridden.body = { type: 'raw', format: 'json', content: args.body as string };
+    if (typeof args.body === 'string') {
+      overridden.body = { type: 'raw', format: 'json', content: args.body };
+    } else {
+      const body = toBodyOverride(args.body);
+      if (body) overridden.body = body;
+    }
+  }
+  if (typeof args.method === 'string' && args.method.trim()) {
+    overridden.method = args.method.trim().toUpperCase();
+  }
+  if (typeof args.url === 'string' && args.url.trim()) {
+    overridden.url = args.url.trim();
+  }
+  if (args.scripts && typeof args.scripts === 'object') {
+    overridden.scripts = args.scripts as RequestScripts;
+  }
+  if (args.settings && typeof args.settings === 'object') {
+    overridden.settings = { ...(base.settings ?? {}), ...(args.settings as RequestSettings) };
   }
 
   return overridden;

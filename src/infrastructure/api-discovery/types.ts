@@ -27,6 +27,27 @@ export type EndpointConfidence = 'high' | 'medium' | 'low';
 
 // ─── Provenance ───────────────────────────────────────────────────────────────
 
+/** The channel that produced an endpoint. Source-code is the default. */
+export type ApiSourceKind =
+  | 'source-code'
+  | 'openapi'
+  | 'har'
+  | 'curl'
+  | 'postman'
+  | 'graphql'
+  | 'manual';
+
+/** Coarse provenance for an endpoint's inventory source. */
+export interface ApiSourceRef {
+  kind: ApiSourceKind;
+  /** File path, URL, collection id, or stable source identifier. */
+  uri: string;
+  /** Spec version, git commit, capture id, etc. */
+  version?: string;
+  /** Optional human-readable label. */
+  label?: string;
+}
+
 export interface SourceLocation {
   filePath: string;
   line: number;
@@ -112,6 +133,12 @@ export interface DiscoveredApi {
   resolvedPath?: string;
   source: SourceLocation;
   confidence: EndpointConfidence;
+  /** Additive; omitted means legacy source-code discovery. */
+  sourceKind?: ApiSourceKind;
+  /** Additive; source-specific reference for this endpoint. */
+  sourceRef?: ApiSourceRef;
+  /** Additive; every source that contributed this endpoint after merging. */
+  sourceRefs?: ApiSourceRef[];
   requestBody?: DiscoveredApiBody;
   params?: DiscoveredApiParameter[];
   /** Summarized validation rules: @Valid, joi/zod/class-validator, etc. */

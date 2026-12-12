@@ -6,7 +6,7 @@
  * Covers the parity additions from the compatibility matrix gap mitigation:
  * - expect `.contain()` alias
  * - response `to.have.jsonSchema(schema)` assertion + validateJsonSchema
- * - pm.test.skip / pm.test.fail / pm.test.index helpers
+ * - pm.test.skip / pm.test.fail / pm.test.warn / pm.test.index helpers
  */
 
 import * as fs from 'node:fs';
@@ -829,7 +829,12 @@ describe('pm.test helpers', () => {
         const test = createTestFunction(assertions);
         test.skip('skipped check', () => { throw new Error('should not run'); });
         expect(assertions).toHaveLength(1);
-        expect(assertions[0]).toMatchObject({ name: 'skipped check', passed: true, skipped: true });
+        expect(assertions[0]).toMatchObject({
+            name: 'skipped check',
+            passed: true,
+            skipped: true,
+            status: 'skipped'
+        });
     });
 
     it('pm.test.fail records an immediate failure', () => {
@@ -838,7 +843,55 @@ describe('pm.test helpers', () => {
         test.fail('forced failure');
         expect(assertions).toHaveLength(1);
         expect(assertions[0].passed).toBe(false);
+        expect(assertions[0].status).toBe('failed');
         expect(assertions[0].message).toContain('forced failure');
+    });
+
+    it('pm.test.warn records a warned, non-failing result', () => {
+        const assertions: TestAssertion[] = [];
+        const test = createTestFunction(assertions);
+        test.warn('informational warning');
+        expect(assertions).toHaveLength(1);
+        expect(assertions[0]).toMatchObject({
+            name: 'informational warning',
+            passed: true,
+            status: 'warned'
+        });
+        expect(assertions[0].message).toBeUndefined();
+    });
+
+    it('pm.test.warn turns a thrown callback error into warning detail', () => {
+        const assertions: TestAssertion[] = [];
+        const test = createTestFunction(assertions);
+        test.warn('soft check', () => { throw new Error('deprecated header'); });
+        expect(assertions).toHaveLength(1);
+        expect(assertions[0]).toMatchObject({
+            name: 'soft check',
+            passed: true,
+            status: 'warned',
+            message: 'deprecated header'
+        });
+    });
+
+    it('pm.test.warn turns an async rejection into warning detail', async () => {
+        const assertions: TestAssertion[] = [];
+        const test = createTestFunction(assertions);
+        test.warn('async warning', async () => { throw new Error('slow endpoint'); });
+        await Promise.all(test._pendingTests);
+        expect(assertions).toHaveLength(1);
+        expect(assertions[0]).toMatchObject({
+            name: 'async warning',
+            passed: true,
+            status: 'warned',
+            message: 'slow endpoint'
+        });
+    });
+
+    it('pm.test and pm.test.skip still record passed/skip statuses', () => {
+        const assertions: TestAssertion[] = [];
+        const test = createTestFunction(assertions);
+        test('regular pass', () => { /* pass */ });
+        expect(assertions[0]).toMatchObject({ passed: true, status: 'passed' });
     });
 
     it('pm.test.index reflects the current ordering', () => {

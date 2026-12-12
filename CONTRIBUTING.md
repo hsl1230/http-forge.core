@@ -31,7 +31,7 @@ Thank you for your interest in contributing! `@http-forge/core` is the runtime e
    npx vitest run
    ```
 
-5. Build (has a 786 KB bundle budget check):
+5. Build (has an 810 KB bundle budget check):
    ```bash
    npm run build:prod
    ```

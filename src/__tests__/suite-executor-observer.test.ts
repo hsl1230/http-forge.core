@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigService } from '../infrastructure/config/config-service';
 import { ScriptExecutor } from '../infrastructure/script/script-executor';
+import { CollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor';
 import type { CollectionRequest } from '../types/types';
 
 vi.mock('../runtime/node-bootstrap', () => ({
@@ -14,6 +15,7 @@ import { runSuite } from '../runtime/direct-execution';
 import { createNodeContainer } from '../runtime/node-bootstrap';
 import { SuiteExecutor } from '../runtime/suite-executor';
 import type { ISuiteRunObserver } from '../runtime/suite-run-observer';
+import { buildCompositeSuite } from '../infrastructure/test-suite/composite-plan';
 
 interface FakeCollection {
     id: string;
@@ -73,7 +75,7 @@ describe('SuiteExecutor observer and flow hooks', () => {
     let executedUrls: string[];
     let capturedVariables: Record<string, unknown>[];
     let consoleBatches: Array<{ output: string[]; phase: string }>;
-    let fakeHttp: { execute: (options: any) => Promise<any> };
+    let fakeHttp: { buildUrl: (url: string) => string; execute: (options: any) => Promise<any> };
 
     afterEach(() => {
         for (const workspace of workspaces) {
@@ -91,6 +93,7 @@ describe('SuiteExecutor observer and flow hooks', () => {
         consoleBatches = [];
 
         fakeHttp = {
+            buildUrl: (url: string) => url,
             execute: async (options: any) => {
                 executedUrls.push(options.url);
                 return {
@@ -109,6 +112,23 @@ describe('SuiteExecutor observer and flow hooks', () => {
             const envVars: Record<string, string> = {};
             const collections = collectionsByWorkspace.get(workspaceFolder) ?? new Map<string, FakeCollection>();
 
+            const environmentConfig = {
+                getSelectedEnvironment: () => 'dev',
+                getResolvedEnvironment: () => ({ variables: { ...envVars } }),
+                setEnvironmentVariable: (key: string, value: string) => { envVars[key] = value; },
+                deleteEnvironmentVariable: (key: string) => { delete envVars[key]; },
+                clearEnvironmentVariables: () => {
+                    for (const key of Object.keys(envVars)) delete envVars[key];
+                },
+                getGlobalVariables: () => ({ ...globals }),
+                setGlobalVariable: (key: string, value: string) => { globals[key] = value; },
+                deleteGlobalVariable: (key: string) => { delete globals[key]; },
+                clearGlobalVariables: () => {
+                    for (const key of Object.keys(globals)) delete globals[key];
+                },
+                dispose: () => {},
+            };
+
             return {
                 testSuite: {
                     getSuite: async (id: string) => {
@@ -124,22 +144,7 @@ describe('SuiteExecutor observer and flow hooks', () => {
                         collections.get(collectionId)?.findRequest(collectionId, requestId),
                     dispose: () => {},
                 },
-                environmentConfig: {
-                    getSelectedEnvironment: () => 'dev',
-                    getResolvedEnvironment: () => ({ variables: { ...envVars } }),
-                    setEnvironmentVariable: (key: string, value: string) => { envVars[key] = value; },
-                    deleteEnvironmentVariable: (key: string) => { delete envVars[key]; },
-                    clearEnvironmentVariables: () => {
-                        for (const key of Object.keys(envVars)) delete envVars[key];
-                    },
-                    getGlobalVariables: () => ({ ...globals }),
-                    setGlobalVariable: (key: string, value: string) => { globals[key] = value; },
-                    deleteGlobalVariable: (key: string) => { delete globals[key]; },
-                    clearGlobalVariables: () => {
-                        for (const key of Object.keys(globals)) delete globals[key];
-                    },
-                    dispose: () => {},
-                },
+                environmentConfig,
                 scriptExecutor: new ScriptExecutor(),
                 httpRequest: fakeHttp,
                 requestPreparer: {
@@ -166,6 +171,42 @@ describe('SuiteExecutor observer and flow hooks', () => {
                     setCookiesFromResponse: async () => {},
                     getCookieHeader: async () => undefined,
                 },
+                collectionRequestExecutorFactory: {
+                    create: (opts: any) => new CollectionRequestExecutor(
+                        fakeHttp,
+                        new ScriptExecutor(),
+                        environmentConfig,
+                        {
+                            prepareRequest: async (
+                                request: CollectionRequest,
+                                _environment: string,
+                                _resolvedEnv: unknown,
+                                variables: Record<string, unknown>
+                            ) => {
+                                capturedVariables.push({ ...variables });
+                                return {
+                                    url: request.url,
+                                    method: request.method,
+                                    headers: {},
+                                    body: { type: 'none', content: null },
+                                    params: {},
+                                    query: {},
+                                };
+                            },
+                        },
+                        opts.environment,
+                        opts.cookieJar,
+                        opts.collectionScripts,
+                        opts.folderScriptsChain,
+                        opts.onConsoleOutput,
+                        opts.collectionName,
+                        opts.collectionAuth,
+                        opts.iteration,
+                        opts.iterationCount,
+                        undefined,
+                        undefined
+                    ),
+                },
                 dispose: () => {},
             };
         });
@@ -187,6 +228,17 @@ describe('SuiteExecutor observer and flow hooks', () => {
         const collections = new Map<string, FakeCollection>();
         collections.set('col-1', makeCollection(requests));
         collectionsByWorkspace.set(workspace, collections);
+    }
+
+    // Composite plans reference suites by ref, so the referenced files must
+    // exist on disk for plan validation and execution.
+    function writeSuiteToDisk(workspace: string, suite: any): void {
+        const suitesDir = new ConfigService(workspace).getSuitesPath();
+        const suiteDir = suite.folderPath
+            ? path.join(suitesDir, ...String(suite.folderPath).split('/'), suite.id)
+            : path.join(suitesDir, suite.id);
+        fs.mkdirSync(suiteDir, { recursive: true });
+        fs.writeFileSync(path.join(suiteDir, 'suite.json'), JSON.stringify(suite, null, 2));
     }
 
     it('reports lifecycle events and applies data rows per iteration', async () => {
@@ -440,5 +492,94 @@ describe('SuiteExecutor observer and flow hooks', () => {
 
         expect(executedUrls).toEqual(['http://embedded.test/a']);
         expect(collectionRequest.url).toBe('http://live.test/a');
+    });
+
+    it('uses embedded request copies in composite runs without a resolver', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const collectionRequest = createRequest({ id: 'A', name: 'Live A', url: 'http://live.test/a' });
+        const suite = createSuite({
+            id: 'suite-embedded',
+            nodes: [requestNode({ slug: 'a', requestId: 'A', name: 'A', method: 'GET' })],
+        });
+        seed(workspace, suite, [collectionRequest]);
+        writeSuiteToDisk(workspace, suite);
+
+        const suitesDir = new ConfigService(workspace).getSuitesPath();
+        const requestDir = path.join(suitesDir, suite.id, 'a');
+        fs.mkdirSync(path.join(requestDir, 'scripts'), { recursive: true });
+        fs.writeFileSync(
+            path.join(requestDir, 'request.json'),
+            JSON.stringify({ id: 'A', name: 'A', method: 'GET', url: 'http://embedded.test/a' })
+        );
+        fs.writeFileSync(
+            path.join(requestDir, 'scripts', 'pre-request.js'),
+            `pm.variables.set('embedded', 'yes');`
+        );
+
+        const composite = buildCompositeSuite([suite], 'Composite', suitesDir);
+        const container = (createNodeContainer as any)(workspace);
+        await new SuiteExecutor(container).execute(composite, {}, 'suite');
+
+        expect(executedUrls).toEqual(['http://embedded.test/a']);
+        expect(capturedVariables.at(-1)?.embedded).toBe('yes');
+        expect(collectionRequest.url).toBe('http://live.test/a');
+    });
+
+    it('isolates a syntax error in one composite suite and continues with the next', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const collectionRequest = createRequest({ id: 'A', name: 'Live A', url: 'http://live.test/a' });
+        const badSuite = createSuite({
+            id: 'suite-bad',
+            name: 'Suite Bad',
+            nodes: [
+                {
+                    type: 'script',
+                    name: 'Broken pre-request',
+                    phase: 'pre',
+                    script: `pm.test('broken', () => {`,
+                },
+            ],
+        });
+        const goodSuite = createSuite({
+            id: 'suite-good',
+            name: 'Suite Good',
+            nodes: [requestNode({ slug: 'a', requestId: 'A', name: 'A', method: 'GET' })],
+        });
+        seed(workspace, goodSuite, [collectionRequest]);
+        writeSuiteToDisk(workspace, badSuite);
+        writeSuiteToDisk(workspace, goodSuite);
+
+        const suitesDir = new ConfigService(workspace).getSuitesPath();
+        const requestDir = path.join(suitesDir, goodSuite.id, 'a');
+        fs.mkdirSync(requestDir, { recursive: true });
+        fs.writeFileSync(
+            path.join(requestDir, 'request.json'),
+            JSON.stringify({ id: 'A', name: 'A', method: 'GET', url: 'http://embedded.test/after-error' })
+        );
+
+        const composite = buildCompositeSuite([badSuite, goodSuite], 'Composite', suitesDir);
+        const container = (createNodeContainer as any)(workspace);
+        const output = await new SuiteExecutor(container).execute(composite, {}, 'suite') as {
+            summary: { failed: number; allPassed: boolean; suiteErrors?: number };
+            suiteErrors?: Array<{ suite: string; error: string }>;
+        };
+
+        expect(executedUrls).toEqual(['http://embedded.test/after-error']);
+        expect(output.summary.failed).toBe(1);
+        expect(output.summary.allPassed).toBe(false);
+        expect(output.summary.suiteErrors).toBe(1);
+        expect(output.suiteErrors?.[0]).toMatchObject({ suite: 'Suite Bad' });
+        expect(output.suiteErrors?.[0].error).toContain('Broken pre-request');
+
+        // The run-level stopOnError flag still aborts the composite.
+        executedUrls = [];
+        await expect(
+            new SuiteExecutor(container).execute(composite, { stopOnError: true }, 'suite')
+        ).rejects.toThrow(/Broken pre-request/);
+        expect(executedUrls).toEqual([]);
     });
 });

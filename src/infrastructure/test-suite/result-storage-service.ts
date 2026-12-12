@@ -15,6 +15,7 @@ import { sanitizeName } from '../../utils/helpers';
 import { IConfigService } from '../config';
 import { redactFullResultDetails, redactSecretValuesDeep } from '../security/sensitive-data-redactor';
 import { getSecretValues } from '../security/secret-values';
+import { getAssertionStatus, isWarnedResult } from './assertion-status';
 import { HtmlReportGenerator } from './html-report-generator';
 import { JUnitReportGenerator } from './junit-report-generator';
 import { MarkdownSummaryGenerator } from './markdown-summary-generator';
@@ -121,6 +122,7 @@ export class ResultStorageService implements IResultStorageService {
                 totalRequests: 0,
                 passed: 0,
                 failed: 0,
+                warned: 0,
                 skipped: 0,
                 totalDuration: 0,
                 avgDuration: 0,
@@ -184,6 +186,7 @@ export class ResultStorageService implements IResultStorageService {
             statusText: result.response.statusText || '',
             duration: result.duration,
             passed: result.passed,
+            warned: isWarnedResult(result),
             timestamp,
             request: {
                 method: result.executedRequest.method,
@@ -200,12 +203,16 @@ export class ResultStorageService implements IResultStorageService {
                 size: result.response.size,
                 cookies: result.response.cookies
             },
-            assertions: result.assertions.map(a => ({
-                name: a.name,
-                passed: a.passed,
-                message: a.message || null,
-                ...(a.skipped ? { skipped: true } : {})
-            })),
+            assertions: result.assertions.map(a => {
+                const status = getAssertionStatus(a);
+                return {
+                    name: a.name,
+                    passed: a.passed,
+                    message: a.message || null,
+                    status,
+                    ...(status === 'skipped' ? { skipped: true } : {})
+                };
+            }),
             error: redactedError || null,
             consoleOutput: result.consoleOutput,
             // NOTE: modifiedVariables / modifiedEnvironmentVariables /
@@ -229,10 +236,14 @@ export class ResultStorageService implements IResultStorageService {
             'utf-8'
         );
 
-        // 2. Create compact summary
-        const assertionsPassed = result.assertions.filter(a => a.passed && !a.skipped).length;
-        const assertionsFailed = result.assertions.filter(a => !a.passed && !a.skipped).length;
-        const assertionsSkipped = result.assertions.filter(a => a.skipped).length;
+        // 2. Create compact summary. Warned assertions are their own bucket so
+        // `passed + warned` remains an exact request total.
+        const assertionStatuses = result.assertions.map(a => getAssertionStatus(a));
+        const assertionsPassed = assertionStatuses.filter(s => s === 'passed').length;
+        const assertionsFailed = assertionStatuses.filter(s => s === 'failed').length;
+        const assertionsSkipped = assertionStatuses.filter(s => s === 'skipped').length;
+        const assertionsWarned = assertionStatuses.filter(s => s === 'warned').length;
+        const warned = isWarnedResult(result);
 
         const summary: ResultSummary = {
             i: this.resultIndex,
@@ -241,10 +252,13 @@ export class ResultStorageService implements IResultStorageService {
             m: HTTP_METHOD_MAP[result.executedRequest.method.toUpperCase()] ?? 0,
             s: result.response.status,
             d: result.duration,
+            ht: result.response.time ?? result.duration,
             p: result.passed,
+            ...(warned ? { w: true } : {}),
             ap: assertionsPassed,
             af: assertionsFailed,
             ...(assertionsSkipped > 0 ? { as: assertionsSkipped } : {}),
+            ...(assertionsWarned > 0 ? { aw: assertionsWarned } : {}),
             r: result.requestId,
             e: result.passed ? null : (redactedError || null),
             fp: result.folderPath || '',
@@ -266,7 +280,7 @@ export class ResultStorageService implements IResultStorageService {
         if (!this.requestDurations[result.requestId]) {
             this.requestDurations[result.requestId] = [];
         }
-        this.requestDurations[result.requestId].push(result.duration);
+        this.requestDurations[result.requestId].push(result.response?.time ?? result.duration);
 
         // 6. Track recent errors
         if (!result.passed) {
@@ -576,13 +590,18 @@ export class ResultStorageService implements IResultStorageService {
         const stats = this.currentManifest.stats;
         const reqStats = this.currentManifest.requestStats;
 
+        const httpDuration = result.response?.time ?? result.duration;
+
         // Update overall stats
         stats.totalRequests++;
-        stats.totalDuration += result.duration;
-        stats.minDuration = Math.min(stats.minDuration, result.duration);
-        stats.maxDuration = Math.max(stats.maxDuration, result.duration);
+        stats.totalDuration += httpDuration;
+        stats.minDuration = Math.min(stats.minDuration, httpDuration);
+        stats.maxDuration = Math.max(stats.maxDuration, httpDuration);
 
-        if (result.passed) {
+        const warned = isWarnedResult(result);
+        if (result.passed && warned) {
+            stats.warned++;
+        } else if (result.passed) {
             stats.passed++;
         } else {
             stats.failed++;
@@ -595,6 +614,7 @@ export class ResultStorageService implements IResultStorageService {
                 count: 0,
                 passed: 0,
                 failed: 0,
+                warned: 0,
                 totalDuration: 0,
                 avgDuration: 0,
                 minDuration: Number.MAX_SAFE_INTEGER,
@@ -604,11 +624,13 @@ export class ResultStorageService implements IResultStorageService {
 
         const rs = reqStats[result.requestId];
         rs.count++;
-        rs.totalDuration += result.duration;
-        rs.minDuration = Math.min(rs.minDuration, result.duration);
-        rs.maxDuration = Math.max(rs.maxDuration, result.duration);
+        rs.totalDuration += httpDuration;
+        rs.minDuration = Math.min(rs.minDuration, httpDuration);
+        rs.maxDuration = Math.max(rs.maxDuration, httpDuration);
 
-        if (result.passed) {
+        if (result.passed && warned) {
+            rs.warned++;
+        } else if (result.passed) {
             rs.passed++;
         } else {
             rs.failed++;

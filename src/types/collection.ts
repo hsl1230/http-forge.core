@@ -72,7 +72,16 @@ export interface CreateFolderOptions {
 /**
  * Read-only collection operations
  */
-export interface ICollectionReader {
+/**
+ * Minimal read-only collection lookup used by executors and drift checks.
+ * Depend on this instead of the full ICollectionService (Interface Segregation).
+ */
+export interface ICollectionLookup {
+    getCollection(id: string): Collection | undefined;
+    findRequest(collectionId: string, requestId: string): CollectionRequestItem | undefined;
+}
+
+export interface ICollectionReader extends ICollectionLookup {
     getAllCollections(): Collection[];
     getCollection(id: string): Collection | undefined;
     getCollectionById(id: string): Collection | undefined;

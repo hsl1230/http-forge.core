@@ -9,8 +9,9 @@
  */
 
 import * as fs from 'fs';
-import * as crypto from 'crypto';
 import * as path from 'path';
+import { loadEmbeddedRequest } from './embedded-request';
+import { migrateLegacyNodeScripts } from './legacy-node-scripts';
 import type { TestSuite } from './interfaces';
 
 /**
@@ -25,22 +26,6 @@ export function resolveSuiteDirectory(
     return suite.folderPath
         ? path.join(suitesDir, ...suite.folderPath.split('/'), suite.id)
         : path.join(suitesDir, suite.id);
-}
-
-/**
- * Build a stable, unique id for a virtual composite suite created from a set
- * of suites. The id is derived from the sorted suite ids so the same
- * combination always reuses the same run-history directory.
- */
-export function buildCompositeSuiteId(suiteIds: readonly string[]): string {
-    const sorted = [...new Set(suiteIds.map((id) => String(id).trim()).filter(Boolean))]
-        .sort();
-    const digest = crypto
-        .createHash('sha256')
-        .update(sorted.join('\u0000'))
-        .digest('hex')
-        .slice(0, 16);
-    return `composite-${digest}`;
 }
 
 /** Drop `.`/`..` segments so a ref can never escape its `scripts/`/`blocks/` root. */
@@ -202,7 +187,7 @@ export function persistExternalContent(
                 if ((!node.nodes || node.nodes.length === 0) && fs.existsSync(blockPath)) {
                     try {
                         const blockData = JSON.parse(fs.readFileSync(blockPath, 'utf-8'));
-                        node.nodes = blockData.nodes || [];
+                        node.nodes = migrateLegacyNodeScripts(blockData.nodes);
                     } catch {
                         // ignore
                     }
@@ -273,6 +258,53 @@ export function materializeExternalContent(
                 if (Array.isArray(data.nodes)) n.nodes = data.nodes;
             } catch {
                 // missing or unreadable external block — keep metadata only
+            }
+        }
+
+        for (const key of ['nodes', 'then', 'else', 'default']) {
+            if (Array.isArray(n[key])) n[key] = walk(n[key]);
+        }
+        if (Array.isArray(n.elseif)) {
+            n.elseif = n.elseif.map((branch: any) =>
+                branch && Array.isArray(branch.nodes)
+                    ? { ...branch, nodes: walk(branch.nodes) }
+                    : branch
+            );
+        }
+        if (Array.isArray(n.cases)) {
+            n.cases = n.cases.map((c: any) =>
+                c && Array.isArray(c.nodes) ? { ...c, nodes: walk(c.nodes) } : c
+            );
+        }
+        return n;
+    });
+
+    return walk(nodes);
+}
+
+/**
+ * Attach each request node's embedded suite copy (`request.json` + scripts) so
+ * composite runs execute the suite's version instead of the live collection.
+ *
+ * The composite suite is temporary; `embeddedRequest` is a runtime-only field
+ * and is never written back to `suite.json`.
+ */
+export function materializeEmbeddedRequests(nodes: any[], suiteDir: string | undefined): any[] {
+    const walk = (list: any[]): any[] => (list || []).map(node => {
+        if (!node || typeof node !== 'object') return node;
+        const n: any = { ...node };
+
+        if (n.type === 'request' && n.request?.slug) {
+            const embedded = loadEmbeddedRequest(suiteDir, n.request.slug);
+            if (embedded) {
+                // Non-enumerable: the runner can read it, but webview messages
+                // and `JSON.stringify` (e.g. accidental persistence) skip it.
+                Object.defineProperty(n, 'embeddedRequest', {
+                    value: embedded,
+                    enumerable: false,
+                    configurable: true,
+                    writable: true,
+                });
             }
         }
 

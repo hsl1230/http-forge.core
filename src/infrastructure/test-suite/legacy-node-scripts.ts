@@ -40,6 +40,15 @@ function migrateNodeArray(nodes: unknown): SuiteFlowNode[] {
         delete node.preRequestScript;
         delete node.postResponseScript;
 
+        // External suite nodes used `suitePath` before the folder-hooks spec
+        // settled on `suiteRef`. Migrate on load so only one field exists.
+        if (String(node.type).toLowerCase() === 'suite') {
+            if (!node.suiteRef && typeof node.suitePath === 'string' && node.suitePath.trim()) {
+                node.suiteRef = node.suitePath;
+            }
+            delete node.suitePath;
+        }
+
         for (const key of ['then', 'nodes', 'body', 'else', 'elseNodes', 'default', 'defaultNodes']) {
             if (Array.isArray(node[key])) {
                 node[key] = migrateNodeArray(node[key]);

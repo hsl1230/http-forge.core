@@ -12,6 +12,7 @@
 
 import type { IAsyncCookieService } from '../infrastructure/cookie/interfaces';
 import type { IRequestPreparer } from '../infrastructure/execution/request-preparer-interfaces';
+import type { ICollectionRequestExecutorFactory } from '../infrastructure/execution/collection-request-executor-factory';
 import type { IRequestHistoryService } from '../infrastructure/history/request-history-service-interfaces';
 import type { IHttpRequestService } from '../infrastructure/http/interfaces';
 import type { IScriptExecutor } from '../infrastructure/script/interfaces';
@@ -243,6 +244,10 @@ export class ServiceContainer {
 
     public get requestPreparer(): IRequestPreparer {
         return this.resolve<IRequestPreparer>(ServiceIdentifiers.RequestPreparer);
+    }
+
+    public get collectionRequestExecutorFactory(): ICollectionRequestExecutorFactory {
+        return this.resolve<ICollectionRequestExecutorFactory>(ServiceIdentifiers.CollectionRequestExecutorFactory);
     }
 
     public get persistentCookieJar(): ICookieJar {

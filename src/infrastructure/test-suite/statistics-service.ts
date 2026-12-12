@@ -32,6 +32,7 @@ function createEmptyRequestStats(key: string, name: string): RequestStatistics {
         count: 0,
         passed: 0,
         failed: 0,
+        warned: 0,
         skipped: 0,
         min: 0,
         max: 0,
@@ -96,6 +97,7 @@ export class StatisticsService implements IStatisticsService {
             totalRequests: 0,
             passed: 0,
             failed: 0,
+            warned: 0,
             skipped: 0,
             passRate: 0,
             duration: 0,
@@ -141,22 +143,25 @@ export class StatisticsService implements IStatisticsService {
         duration: number, 
         passed: boolean, 
         skipped: boolean,
-        error?: string
+        error?: string,
+        warned: boolean = false
     ): void {
-        // Update summary
+        // Update summary. Warned requests stay in their own bucket so
+        // passed + warned is exact and nothing is double-counted.
         this.summary.totalRequests++;
         if (skipped) {
             this.summary.skipped++;
+        } else if (passed && warned) {
+            this.summary.warned++;
         } else if (passed) {
             this.summary.passed++;
         } else {
             this.summary.failed++;
         }
 
-        // Calculate pass rate (excluding skipped)
-        const executed = this.summary.passed + this.summary.failed;
-        this.summary.passRate = executed > 0 
-            ? Math.round((this.summary.passed / executed) * 1000) / 10 
+        // Pass rate includes warned requests: (passed + warned) / total.
+        this.summary.passRate = this.summary.totalRequests > 0
+            ? Math.round(((this.summary.passed + this.summary.warned) / this.summary.totalRequests) * 1000) / 10
             : 0;
 
         // Update duration
@@ -179,7 +184,9 @@ export class StatisticsService implements IStatisticsService {
 
         // Update per-request stats
         reqStats.count++;
-        if (passed) {
+        if (passed && warned) {
+            reqStats.warned++;
+        } else if (passed) {
             reqStats.passed++;
         } else {
             reqStats.failed++;
@@ -189,7 +196,9 @@ export class StatisticsService implements IStatisticsService {
 
         // Update overall stats
         this.overall.count++;
-        if (passed) {
+        if (passed && warned) {
+            this.overall.warned++;
+        } else if (passed) {
             this.overall.passed++;
         } else {
             this.overall.failed++;

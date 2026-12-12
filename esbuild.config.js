@@ -67,7 +67,21 @@ const external = [
 // Raised to 805 KB (2026-11) for the core suite engine unification: run
 // observer/progress events, abort/cookie/data-row ports, request resolver for
 // embedded suite requests, and pm.setNextRequest flow control (~2.5 KB minified).
-const SIZE_BUDGET_BYTES = 807 * 1024;
+// Raised to 810 KB (2026-12) for the fourth `warned` run status: pm.test.warn,
+// assertion status helpers, manifest/request warnings, and warned sections in
+// HTML/markdown reports (~2.7 KB minified).
+// Raised to 825 KB (2026-12) for the source-agnostic API inventory P0 slice:
+// inventory service/adapters (source code, collection, OpenAPI, HAR, cURL,
+// manual) and the static collection docs generator (~4 KB minified).
+// Raised to 835 KB (2026-12) for the AI proposal seam: proposal service,
+// deterministic validators (OpenAPI/suite/assertions/environment/docs/request),
+// and assertion gating in collection enhancement (~10 KB minified).
+// Raised to 840 KB (2026-12) for the AI assertion-repair proposal and the
+// optional validated draft in heal_assertions (~4 KB minified).
+// Raised to 845 KB (2026-12) for OS trust-store parity: appending a user CA
+// (`HTTP_FORGE_CA_CERT` / `caPath`) to Node's bundled roots so corporate TLS
+// inspection works on Windows (~1 KB minified).
+const SIZE_BUDGET_BYTES = 845 * 1024;
 
 async function build() {
   const commonConfig = {

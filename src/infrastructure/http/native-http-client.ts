@@ -16,6 +16,7 @@
  */
 
 import * as fs from 'fs';
+import * as fsp from 'fs/promises';
 import * as http from 'http';
 import * as https from 'https';
 import * as net from 'net';
@@ -223,6 +224,34 @@ export class NodeHttpClient implements IHttpClient {
                 requestBody = request.body;
             } else if (request.body instanceof URLSearchParams) {
                 requestBody = request.body.toString();
+            } else if (typeof FormData !== 'undefined' && request.body instanceof FormData) {
+                const boundary = `----HttpForgeBoundary${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+                const chunks: Buffer[] = [];
+                for (const [name, value] of request.body.entries()) {
+                    const safeName = String(name).replace(/["\r\n]/g, '');
+                    chunks.push(Buffer.from(`--${boundary}\r\n`));
+                    if (typeof value === 'string') {
+                        chunks.push(Buffer.from(
+                            `Content-Disposition: form-data; name="${safeName}"\r\n\r\n${value}\r\n`,
+                        ));
+                    } else {
+                        const file = value as File;
+                        const fileName = String(file.name || 'blob').replace(/["\r\n]/g, '');
+                        const contentType = file.type || 'application/octet-stream';
+                        const bytes = typeof file.arrayBuffer === 'function'
+                            ? Buffer.from(await file.arrayBuffer())
+                            : Buffer.from(String(value));
+                        chunks.push(Buffer.from(
+                            `Content-Disposition: form-data; name="${safeName}"; filename="${fileName}"\r\n` +
+                            `Content-Type: ${contentType}\r\n\r\n`,
+                        ));
+                        chunks.push(bytes, Buffer.from('\r\n'));
+                    }
+                }
+                chunks.push(Buffer.from(`--${boundary}--\r\n`));
+                requestBody = Buffer.concat(chunks);
+                (requestOptions.headers as Record<string, string>)['Content-Type'] =
+                    `multipart/form-data; boundary=${boundary}`;
             } else if (typeof request.body === 'object') {
                 requestBody = JSON.stringify(request.body);
             } else {
@@ -259,9 +288,9 @@ export class NodeHttpClient implements IHttpClient {
                 rejectUnauthorized: settings.strictSSL
             };
 
-            const ca = await this.readOptionalFile(tlsSettings.caPath, 'CA certificate');
-            if (ca) {
-                agentOptions.ca = ca;
+            const caBundle = await this.resolveCaBundle(tlsSettings.caPath);
+            if (caBundle) {
+                agentOptions.ca = caBundle;
             }
 
             const cert = await this.readOptionalFile(tlsSettings.certPath, 'client certificate');
@@ -335,8 +364,8 @@ export class NodeHttpClient implements IHttpClient {
                 } else {
                     const tlsSettings = this.resolveTlsSettings(url, settings);
                     const agentOptions: https.AgentOptions = { rejectUnauthorized: settings.strictSSL };
-                    const ca = await this.readOptionalFile(tlsSettings.caPath, 'CA certificate');
-                    if (ca) { agentOptions.ca = ca; }
+                    const caBundle = await this.resolveCaBundle(tlsSettings.caPath);
+                    if (caBundle) { agentOptions.ca = caBundle; }
                     (requestOptions as https.RequestOptions).agent = new https.Agent(agentOptions);
                 }
             }
@@ -632,6 +661,40 @@ export class NodeHttpClient implements IHttpClient {
         }
 
         return h === hostPattern;
+    }
+
+    /**
+     * Build the CA list for an HTTPS agent.
+     *
+     * Node does not read the OS trust store, so corporate TLS-inspection roots
+     * (common on Windows) are unknown by default and requests fail with
+     * "unable to get local issuer certificate". When an extra CA is supplied —
+     * via a `caPath` (config/per-request) or the `HTTP_FORGE_CA_CERT`
+     * environment variable — append it to Node's bundled roots instead of
+     * replacing them, so public hosts stay trusted too.
+     */
+    private async resolveCaBundle(caPath: string | undefined): Promise<string[] | undefined> {
+        const extra: Buffer[] = [];
+
+        const configured = await this.readOptionalFile(caPath, 'CA certificate');
+        if (configured) extra.push(configured);
+
+        const envPath = process.env.HTTP_FORGE_CA_CERT;
+        if (envPath) {
+            try {
+                extra.push(await fsp.readFile(envPath));
+            } catch (err: any) {
+                const msg = `[NodeHttpClient] Failed to read HTTP_FORGE_CA_CERT at ${envPath}: ${err?.message ?? err}`;
+                const consoleSvc = this.resolveConsole?.();
+                if (consoleSvc) consoleSvc.warn(msg, 'NodeHttpClient');
+                else console.warn(msg);
+            }
+        }
+
+        if (extra.length === 0) return undefined;
+
+        const bundled = Array.isArray(tls.rootCertificates) ? tls.rootCertificates : [];
+        return [...bundled, ...extra.map((buffer) => buffer.toString('utf-8'))];
     }
 
     private async readOptionalFile(filePath: string | undefined, label: string): Promise<Buffer | undefined> {

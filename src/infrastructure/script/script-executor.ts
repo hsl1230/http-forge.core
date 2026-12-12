@@ -25,7 +25,7 @@ import {
     IScriptExecutor,
     PreRequestScriptContext
 } from './interfaces';
-import { createModuleLoader, createMomentShim, ModuleLoader } from './module-loader';
+import { createModuleLoader, createMomentShim, ModuleLoader, ModuleLoaderOptions } from './module-loader';
 import { RequestScriptSession } from './request-script-session';
 import { createExpectChain } from './script-factories';
 import { VariableScopeFactory } from './variable-scopes';
@@ -50,10 +50,11 @@ export class ScriptExecutor implements IScriptExecutor {
         modulePaths: string[] = [],
         private readonly secretRegistry?: SecretResolverRegistry,
         private readonly scopeMode: 'shared' | 'isolated' = 'shared',
-        private readonly scriptTimeoutMs: number = 5000
+        private readonly scriptTimeoutMs: number = 5000,
+        private readonly outputChannel?: ModuleLoaderOptions['outputChannel']
     ) {
         this.modulePaths = [...modulePaths];
-        this.baseModuleLoader = createModuleLoader(this.modulePaths);
+        this.baseModuleLoader = createModuleLoader(this.modulePaths, this.outputChannel ? { outputChannel: this.outputChannel } : undefined);
     }
 
     /**
@@ -62,7 +63,7 @@ export class ScriptExecutor implements IScriptExecutor {
      */
     public beginRun(): void {
         if (this.runDepth === 0) {
-            this.runModuleLoader = createModuleLoader(this.modulePaths);
+            this.runModuleLoader = createModuleLoader(this.modulePaths, this.outputChannel ? { outputChannel: this.outputChannel } : undefined);
             this.secretRegistry?.clearCache();
         }
         this.runDepth++;

@@ -17,14 +17,16 @@
  */
 
 import type { ServiceContainer } from '../di/service-container';
-import { buildCompositeSuiteId, materializeExternalContent, resolveSuiteDirectory } from '../infrastructure/test-suite/external-content';
+import { resolveSuiteDirectory } from '../infrastructure/test-suite/external-content';
+import { buildCompositeSuite } from '../infrastructure/test-suite/composite-plan';
 import { InMemoryCookieJar } from '../infrastructure/cookie/in-memory-cookie-jar';
-import { CollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor';
+
 import { JUnitReportGenerator } from '../infrastructure/test-suite/junit-report-generator';
 import { ResultStorageService } from '../infrastructure/test-suite/result-storage-service';
 import type { Collection } from '../types/collection';
 import type { TestSuite } from '../infrastructure/test-suite/interfaces';
 import { TestSuiteStore } from '../infrastructure/test-suite/test-suite-store';
+import * as path from 'path';
 import type { ExecutionResult } from '../types/types';
 import {
   findRequestInCollection,
@@ -60,6 +62,7 @@ import type {
   RunSuitesOptions
 } from './runtime-contracts';
 import { SuiteExecutor } from './suite-executor';
+import { discoverHookChain, loadSuiteFromFile, resolveHookPath } from '../infrastructure/test-suite/hook-discovery';
 
 /**
  * Resolve the target collection from run options, accepting either an exact
@@ -123,7 +126,8 @@ function resolveFolderForRun(
  * Returns typed result; never calls process.exit.
  */
 export async function runRequest(options: RunRequestOptions): Promise<unknown> {
-  const container = createNodeContainer(options.workspaceFolder);
+  const ownsContainer = !options.container;
+  const container = options.container ?? createNodeContainer(options.workspaceFolder);
   const include = options.include ?? [];
   const reporters = options.reporters ?? [];
   const wantJUnit = reporters.includes('junit');
@@ -169,26 +173,23 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
       headers: options.headers,
       query: options.query,
       body: options.body,
-      variables: options.variables
+      variables: options.variables,
+      method: options.method,
+      url: options.url,
+      scripts: options.scripts,
+      settings: options.settings
     });
 
-    const executor = new CollectionRequestExecutor(
-      container.httpRequest,
-      container.scriptExecutor,
-      container.environmentConfig,
-      container.requestPreparer,
-      env,
-      new InMemoryCookieJar(),
-      collection.scripts,
-      found.folderScriptsChain,
-      undefined,
-      collection.name,
-      collection.auth,
-      undefined,
-      undefined,
-      container.webSocketClient,
-      container.socketIoClient
-    );
+    const executor = container.collectionRequestExecutorFactory.create({
+      environment: env,
+      collectionScripts: collection.scripts,
+      folderScriptsChain: found.folderScriptsChain,
+      collectionName: collection.name,
+      collectionAuth: collection.auth,
+      cookieJar: options.cookieJar ?? new InMemoryCookieJar(),
+      webSocketClient: container.webSocketClient,
+      socketIoClient: container.socketIoClient,
+    });
 
     const result: ExecutionResult = await executor.execute(execReq, toStringRecord(options.variables));
 
@@ -236,14 +237,26 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
     const responseHeaders = getRedactedResponseHeaders(result.response?.headers);
     const responseCookies = getRedactedCookies(result.response?.cookies);
 
+    // Aggregate script console output so callers (CLI runner, MCP) can display it.
+    const scriptConsoleOutput = [
+      ...(result.preScriptResult?.consoleOutput ?? []),
+      ...(result.postScriptResult?.consoleOutput ?? []),
+    ];
+    if (scriptConsoleOutput.length > 0) {
+      result.consoleOutput = scriptConsoleOutput;
+    }
+
     return {
       request: found.request.name,
+      executedRequest: result.executedRequest,
       status: result.response?.status || 0,
       ok: isSuccessfulExecutionStatus(result.response?.status, execReq.requestType),
       duration: `${result.duration}ms`,
+      responseTime: result.response?.time ?? result.duration,
       body: tryParseJson(result.response?.body),
       allPassed: result.passed,
-      assertions: result.assertions?.map(a => ({ name: a.name, passed: a.passed, message: a.message })),
+      warned: result.warned === true,
+      assertions: result.assertions?.map(a => ({ name: a.name, passed: a.passed, status: a.status, message: a.message })),
       ...(include.includes('headers') ? { headers: responseHeaders } : {}),
       ...(include.includes('cookies') ? { cookies: responseCookies } : {}),
       ...(include.includes('tests')
@@ -251,6 +264,7 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
           tests: result.assertions?.map(a => ({
             name: a.name,
             passed: a.passed,
+            status: a.status,
             ...(a.message ? { message: a.message } : {})
           }))
         }
@@ -274,7 +288,7 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
     throw err;
   } finally {
     container.scriptExecutor?.endRun?.();
-    disposeContainerResources(container);
+    if (ownsContainer) disposeContainerResources(container);
   }
 }
 
@@ -348,7 +362,10 @@ export async function runCollection(options: RunCollectionOptions): Promise<unkn
       include: options.include,
       reporters: options.reporters,
       concurrency: options.concurrency,
-      variables: options.variables
+      variables: options.variables,
+      onConsoleOutput: options.onConsoleOutput,
+      observer: options.observer,
+      abortSignal: options.abortSignal
     }, 'collection');
   } catch (err) {
     throw err;
@@ -399,33 +416,22 @@ export async function runSuites(options: RunSuitesOptions): Promise<unknown> {
         throw new Error('No suites found for the given IDs');
     }
 
-    // Build composite suite: one block node per suite
-    const compositeSuite: TestSuite = {
-        id: buildCompositeSuiteId(suites.map((suite) => suite.id)),
-        name: options.name ?? suites.map(s => s.name).join(' + '),
-        nodes: suites.map(suite => ({
-            type: 'block' as const,
-            name: suite.name,
-            nodes: materializeExternalContent(
-                (suite.nodes ?? []) as any[],
-                resolveSuiteDirectory(suitesDir, suite),
-                suite.scripts
-            ),
-            enabled: true,
-        })),
-        config: {
-            iterations: options.iterations ?? 1,
-            delayBetweenRequests: options.delay ?? 0,
-            stopOnError: options.stopOnError ?? false,
-            readFromSharedSession: false,
-            writeToSharedSession: false,
-            loadPersistedEnvironmentValues: false,
-            usePersistentCookieJar: false,
-        },
-        isTemporary: true,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-    };
+    // Build the composite plan with external suite blocks and deduped folder hooks.
+    const compositeSuite: TestSuite = buildCompositeSuite(
+        suites,
+        options.name ?? suites.map((s) => s.name).join(' + '),
+        suitesDir
+    );
+    // apply runtime config overrides
+    compositeSuite.config = {
+        iterations: options.iterations ?? 1,
+        delayBetweenRequests: options.delay ?? 0,
+        stopOnError: options.stopOnError ?? false,
+        readFromSharedSession: false,
+        writeToSharedSession: false,
+        loadPersistedEnvironmentValues: false,
+        usePersistentCookieJar: false,
+    } as any;
 
     return new SuiteExecutor(container).execute(compositeSuite, {
         environment: options.environment,
@@ -482,7 +488,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<unknown> {
     suiteStore.setSuite(suite);
     suiteStore.setSuiteDir(suiteDir);
 
-    return new SuiteExecutor(container, suiteDir, suiteStore).execute(suite, {
+    const args = {
       environment: options.environment,
       iterations: options.iterations,
       stopOnError: options.stopOnError,
@@ -498,7 +504,32 @@ export async function runSuite(options: RunSuiteOptions): Promise<unknown> {
       onConsoleOutput: options.onConsoleOutput,
       observer: options.observer,
       maxNodeLoopIterations: options.maxNodeLoopIterations
-    }, 'suite');
+    };
+
+    // Folder-level hook suites: bracket the suite with its hook chain.
+    const { setups, teardowns } = discoverHookChain(suitesDir, suite.folderPath || '');
+    let primaryResult: unknown;
+    try {
+      for (const setupPath of setups) {
+        const hookSuite = loadSuiteFromFile(setupPath);
+        if (!hookSuite) continue;
+        const hookStore = new TestSuiteStore(container.collection);
+        hookStore.setSuite(hookSuite);
+        hookStore.setSuiteDir(path.dirname(setupPath));
+        await new SuiteExecutor(container, path.dirname(setupPath), hookStore).execute(hookSuite, args, 'suite');
+      }
+      primaryResult = await new SuiteExecutor(container, suiteDir, suiteStore).execute(suite, args, 'suite');
+    } finally {
+      for (const teardownPath of teardowns) {
+        const hookSuite = loadSuiteFromFile(teardownPath);
+        if (!hookSuite) continue;
+        const hookStore = new TestSuiteStore(container.collection);
+        hookStore.setSuite(hookSuite);
+        hookStore.setSuiteDir(path.dirname(teardownPath));
+        await new SuiteExecutor(container, path.dirname(teardownPath), hookStore).execute(hookSuite, args, 'suite');
+      }
+    }
+    return primaryResult;
   } catch (err) {
     throw err;
   } finally {

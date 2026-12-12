@@ -20,8 +20,7 @@
 // ============================================================
 // Main container (recommended entry point)
 // ============================================================
-export { ForgeContainer } from './container';
-export type { ForgeContainerOptions, StorageFormat } from './container';
+// ForgeContainer retired; use ServiceContainer + createNodeContainer instead.
 
 // ============================================================
 // Dependency Injection
@@ -202,8 +201,11 @@ export type { IAiProvider } from './infrastructure/ai/ai-provider';
 export { extractJsonFromLlm, withAiRetry } from './infrastructure/ai/ai-utils';
 export type { AiRetryOptions } from './infrastructure/ai/ai-utils';
 export { AnthropicProvider, createEnvAiProvider, OpenAiProvider } from './infrastructure/ai/http-providers';
+export * from './infrastructure/ai/proposals';
+export { proposeAssertionRepair } from './infrastructure/ai/assertion-repair';
+export type { AssertionRepairOptions, AssertionRepairRequest } from './infrastructure/ai/assertion-repair';
 export { enhanceCollection, suggestStructuralImprovements, applyStructuralSuggestions } from './infrastructure/analysis/collection-enhancer';
-export type { EnhanceProgressCallback } from './infrastructure/analysis/collection-enhancer';
+export type { EnhanceCollectionOptions, EnhanceCollectionService, EnhanceProgressCallback } from './infrastructure/analysis/collection-enhancer';
 
 // ============================================================
 // Analysis - Collection analysis tools (env suggestion, …)
@@ -249,8 +251,8 @@ export type { IEnvironmentConfigService, LocalConfig, ResolvedEnvironment, Share
 // ============================================================
 export { CollectionRequestExecutor } from './infrastructure/execution/collection-request-executor';
 export * from './infrastructure/execution/collection-request-executor-interfaces';
-export { RequestExecutor } from './infrastructure/execution/request-executor';
-export type { ExecuteOptions, ExecuteResult } from './infrastructure/execution/request-executor';
+// RequestExecutor retired in favour of ServiceContainer + CollectionRequestExecutor.
+// (Legacy facade kept in source for backward compat; not part of public API.)
 export { RequestPreparer } from './infrastructure/execution/request-preparer';
 export * from './infrastructure/execution/request-preparer-interfaces';
 
@@ -281,7 +283,7 @@ export { OAuth2TokenManager } from './infrastructure/auth/oauth2-token-manager';
 // ============================================================
 export { getCompletions, parseQueryContext } from './infrastructure/graphql/graphql-completion-provider';
 export type { CompletionItem, ContextType, QueryContext } from './infrastructure/graphql/graphql-completion-provider';
-export { GraphQLSchemaService } from './infrastructure/graphql/graphql-schema-service';
+export { extractGraphQLOperations, GraphQLSchemaService } from './infrastructure/graphql/graphql-schema-service';
 export type {
     GraphQLDirective, GraphQLField, GraphQLOperation, GraphQLSchema,
     GraphQLType, IGraphQLSchemaService
@@ -369,6 +371,11 @@ export type {
 } from './infrastructure/api-discovery/workflow-discovery';
 
 // ============================================================
+// API Inventory - source-agnostic endpoint inventory
+// ============================================================
+export * from './infrastructure/api-inventory';
+
+// ============================================================
 // Review - deterministic review gate (Phase 3, Layer 7)
 // ============================================================
 export { reviewSuiteRun, toReviewRequestResults } from './infrastructure/review';
@@ -381,10 +388,17 @@ export type {
 } from './infrastructure/review';
 
 // ============================================================
-// Docs - release notes as a byproduct of drift (Phase 3, Layer 6)
+// Docs - release notes + static collection documentation
 // ============================================================
-export { generateReleaseNotes, renderReleaseNotesMarkdown } from './infrastructure/docs';
+export {
+    generateCollectionDocs,
+    generateReleaseNotes,
+    renderReleaseNotesMarkdown
+} from './infrastructure/docs';
 export type {
+    CollectionDocsOptions,
+    DocsBundle,
+    DocsFile,
     ReleaseNoteEntry,
     ReleaseNotes,
     ReleaseNotesOptions,
@@ -405,7 +419,11 @@ export type {
 // ============================================================
 // Test Suite - Test suite management
 // ============================================================
-export { buildCompositeSuiteId, materializeExternalContent, persistExternalContent, resolveSuiteDirectory } from './infrastructure/test-suite/external-content';
+export { materializeExternalContent, persistExternalContent, resolveSuiteDirectory, normalizeBlockRef, normalizeScriptRef } from './infrastructure/test-suite/external-content';
+export { buildCompositeSuite, buildCompositeSuiteId, buildCompositeNodes } from './infrastructure/test-suite/composite-plan';
+export { resolveSuiteRef, suiteRefForSuite, isHookSuiteRef, assertValidSuitePlan, loadSuiteReferencePreview } from './infrastructure/test-suite/suite-ref';
+export { migrateLegacyNodeScripts } from './infrastructure/test-suite/legacy-node-scripts';
+export { toExecutionRequest } from './runtime/execution-helpers';
 export { HtmlReportGenerator } from './infrastructure/test-suite/html-report-generator';
 export type {
     ErrorSummary, IStatisticsService, ITestSuiteService,
@@ -438,6 +456,7 @@ export { parsePostmanEnvironment } from './infrastructure/import-export/import-p
 export type { ImportedEnvironment } from './infrastructure/import-export/import-postman-environment';
 export {
     exportCollectionToRestClient,
+    renderCollectionAsRestClient,
     writeEnvFile, writeFolderItems, writeScriptFile
 } from './infrastructure/import-export/rest-client-export';
 

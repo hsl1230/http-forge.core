@@ -163,7 +163,7 @@ function buildAnalyzeTestFailurePrompt(
     `## Run Summary\n` +
     `- Suite: ${rec.suiteName || '(unnamed)'}\n` +
     `- Status: ${rec.status}\n` +
-    `- Total: ${summary.total} | Passed: ${summary.passed} | Failed: ${summary.failed}\n` +
+    `- Total: ${summary.total} | Passed: ${summary.passed} | Warned: ${summary.warned ?? 0} | Failed: ${summary.failed}\n` +
     (rec.error ? `- Run error: ${rec.error}\n` : '') +
     `\n## Failed Requests\n`;
 
@@ -402,7 +402,7 @@ export async function buildReviewSuitePrompt(input: {
     `prioritize them and give the developer concrete next steps.\n\n` +
     `## Run\n` +
     `- Suite: ${rec.suiteName || suite?.name || '(unnamed)'}\n` +
-    `- Result: ${rec.summary.passed} passed / ${rec.summary.failed} failed / ${rec.summary.total} total\n` +
+    `- Result: ${rec.summary.passed} passed / ${rec.summary.warned ?? 0} warned / ${rec.summary.failed} failed / ${rec.summary.total} total\n` +
     (rec.error ? `- Run error: ${rec.error}\n` : '') +
     `\n## Deterministic Findings\n` +
     (findingLines.length > 0 ? findingLines.join('\n') : '(none)') +

@@ -23,6 +23,21 @@ import { deleteItemFromTree, findItemById } from './folder-io';
 import * as fs from 'fs';
 import * as path from 'path';
 
+export function copyDirRecursiveImpl(src: string, dest: string): void {
+    if (!fs.existsSync(dest)) {
+        fs.mkdirSync(dest, { recursive: true });
+    }
+    for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+        const srcPath = path.join(src, entry.name);
+        const destPath = path.join(dest, entry.name);
+        if (entry.isDirectory()) {
+            copyDirRecursiveImpl(srcPath, destPath);
+        } else {
+            fs.copyFileSync(srcPath, destPath);
+        }
+    }
+}
+
 function requestNeedsBodyHydration(body: any): boolean {
     if (body == null) return true;
     if (typeof body !== 'object') return false;
@@ -969,18 +984,7 @@ export class CollectionService implements ICollectionService {
     }
 
     private copyDirRecursive(src: string, dest: string): void {
-        if (!fs.existsSync(dest)) {
-            fs.mkdirSync(dest, { recursive: true });
-        }
-        for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-            const srcPath = path.join(src, entry.name);
-            const destPath = path.join(dest, entry.name);
-            if (entry.isDirectory()) {
-                this.copyDirRecursive(srcPath, destPath);
-            } else {
-                fs.copyFileSync(srcPath, destPath);
-            }
-        }
+        copyDirRecursiveImpl(src, dest);
     }
 
     public async importCollection(filePath: string): Promise<Collection> {

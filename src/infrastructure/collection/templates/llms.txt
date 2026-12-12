@@ -10,7 +10,7 @@
 ## Key concepts
 - Collections, requests, folders, environments, scripts (pre-request/post-response)
 - Template syntax: {{variable}}, {{$guid}}, {{value | upper | trim}}
-- Script API: pm/ctx/hf, pm.test(), pm.expect() (Chai-style), pm.response, pm.request
+- Script API: pm/ctx/hf, pm.test() (including .skip/.fail/.warn), pm.expect() (Chai-style), pm.response, pm.request
 - Postman-compatible: pm.sendRequest, pm.setNextRequest, postman.* legacy globals
 - MCP server for AI-driven testing
 - Test suites with control flow (if/for/while/switch)

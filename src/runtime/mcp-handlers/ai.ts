@@ -14,6 +14,7 @@ import {
 } from '../../infrastructure/ai/ai-context';
 import { diagnoseRequest, formatDiagnostics } from '../../infrastructure/analysis/request-diagnostics';
 import { extractJsonFromLlm, withAiRetry } from '../../infrastructure/ai/ai-utils';
+import { proposeAssertionRepair } from '../../infrastructure/ai/assertion-repair';
 import { applyEnvSuggestionsToItems, detectEnvSuggestions } from '../../infrastructure/analysis/env-suggester';
 import { suggestStructuralImprovements, applyStructuralSuggestions } from '../../infrastructure/analysis/collection-enhancer';
 import { OpenApiImporter } from '../../infrastructure/openapi/openapi-importer';
@@ -34,6 +35,10 @@ import type { McpToolHandler } from './types';
 
 /** HTTP methods used for spec-vs-collection matching. */
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 /** Resolve an (optionally workspace-relative) spec path to an absolute path. */
 function resolveSpecPath(
@@ -157,7 +162,7 @@ interface AiDiagnosis {
 }
 
 /** Ask an LLM for a real failure diagnosis, returning null on any failure. */
-async function explainFailureWithAi(
+export async function explainFailureWithAi(
   provider: IAiProvider,
   result: Record<string, unknown>,
   businessContext?: string
@@ -200,7 +205,7 @@ async function explainFailureWithAi(
 }
 
 /** Rule-based assertion suggestions used when no AI provider is configured. */
-function buildHeuristicAssertions(
+export function buildHeuristicAssertions(
   foundReq: CollectionRequestItem,
   latestResult: Record<string, unknown> | undefined,
   maxSuggestions: number
@@ -1094,7 +1099,7 @@ export const aiHandlers: McpToolHandler[] = [
 
   {
     toolNames: [GENERIC_TOOL_NAMES.healAssertions],
-    handle({ args, services, collections, runStore }) {
+    async handle({ args, services, collections, runStore }) {
       const col = resolveCollectionByLabel(args.collection, collections);
       const req = hydrateRequest(services, col.id, resolveRequestByLabel(args.request, col));
       const currentScript = services.collection.getRequestScript(col.id, req.id, 'post-response') ?? '';
@@ -1121,6 +1126,65 @@ export const aiHandlers: McpToolHandler[] = [
         }
       }
 
+      const businessContext = [
+        requestKnowledgeSource(req, findRequestFolder(col, req)).snapshot().body,
+        workspaceKnowledgeSource(services.workspaceFolder).snapshot().body,
+      ]
+        .filter(Boolean)
+        .join('\n\n') || undefined;
+
+      // Optional validated draft: the caller still applies it explicitly with
+      // set_request_script, so heal_assertions remains read-only.
+      let repairDraft: Record<string, unknown> | undefined;
+      if (args.draft === true) {
+        if (!services.aiProvider) {
+          repairDraft = { error: 'No AI provider is configured for this server.' };
+        } else {
+          try {
+            const headers = isRecord(lastResponse?.responseHeaders)
+              ? Object.fromEntries(
+                  Object.entries(lastResponse.responseHeaders).map(([key, value]) => [key, String(value)])
+                )
+              : undefined;
+            const failedTests = Array.isArray(lastResponse?.failedTests)
+              ? lastResponse.failedTests.flatMap((entry) => {
+                  if (!isRecord(entry) || typeof entry.name !== 'string') return [];
+                  return [{
+                    name: entry.name,
+                    message: typeof entry.message === 'string' ? entry.message : undefined,
+                  }];
+                })
+              : [];
+            const proposal = await proposeAssertionRepair(services.aiProvider, {
+              currentScript,
+              request: { name: req.name, method: req.method, url: req.url ?? '' },
+              response: lastResponse
+                ? {
+                    status: typeof lastResponse.status === 'number' ? lastResponse.status : undefined,
+                    headers,
+                    body: typeof lastResponse.responseBody === 'string' ? lastResponse.responseBody : undefined,
+                  }
+                : undefined,
+              failedAssertions: failedTests,
+              businessContext,
+            });
+            repairDraft = {
+              preview: proposal.preview,
+              confidence: proposal.confidence,
+              evidence: proposal.evidence,
+              valid: proposal.validation.valid,
+              fatal: proposal.validation.fatal,
+              warnings: proposal.warnings,
+              script: proposal.validation.valid
+                ? proposal.validation.normalized ?? proposal.artifact
+                : undefined,
+            };
+          } catch (error) {
+            repairDraft = { error: error instanceof Error ? error.message : String(error) };
+          }
+        }
+      }
+
       return {
         task: {
           action: 'heal_assertions',
@@ -1136,14 +1200,10 @@ export const aiHandlers: McpToolHandler[] = [
           request: req.name,
           method: req.method,
           url: req.url ?? '',
-          businessContext: [
-            requestKnowledgeSource(req, findRequestFolder(col, req)).snapshot().body,
-            workspaceKnowledgeSource(services.workspaceFolder).snapshot().body,
-          ]
-            .filter(Boolean)
-            .join('\n\n') || undefined,
+          businessContext,
           currentScript,
           lastResponse: lastResponse ?? null,
+          ...(repairDraft ? { repairDraft } : {}),
           note: lastResponse
             ? 'Last response data available — use it to align assertions with actual behavior.'
             : 'No run data available — run the request first with run_request, then call heal_assertions again with the runId.',

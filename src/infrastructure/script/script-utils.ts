@@ -127,17 +127,18 @@ export function createTestFunction(assertions: TestAssertion[]) {
             // Handle async test functions — track promise for later awaiting
             if (result && typeof (result as any).then === 'function') {
                 const promise = (result as Promise<void>).then(
-                    () => { assertions.push({ name, passed: true }); },
-                    (error: any) => { assertions.push({ name, passed: false, message: error.message || String(error) }); }
+                    () => { assertions.push({ name, passed: true, status: 'passed' }); },
+                    (error: any) => { assertions.push({ name, passed: false, status: 'failed', message: error.message || String(error) }); }
                 );
                 pendingTests.push(promise);
             } else {
-                assertions.push({ name, passed: true });
+                assertions.push({ name, passed: true, status: 'passed' });
             }
         } catch (error: any) {
             assertions.push({ 
                 name, 
                 passed: false, 
+                status: 'failed',
                 message: error.message 
             });
         }
@@ -145,12 +146,35 @@ export function createTestFunction(assertions: TestAssertion[]) {
 
     // Postman-compatible pm.test.skip(name, fn?) — records a skipped result without running fn
     testFn.skip = (name: string, _fn?: () => void | Promise<void>) => {
-        assertions.push({ name, passed: true, skipped: true });
+        assertions.push({ name, passed: true, skipped: true, status: 'skipped' });
     };
 
     // Postman-compatible pm.test.fail(name) — records an immediate failed assertion
     testFn.fail = (name: string) => {
-        assertions.push({ name: name || 'Failed test', passed: false, message: name || 'pm.test.fail()' });
+        assertions.push({ name: name || 'Failed test', passed: false, status: 'failed', message: name || 'pm.test.fail()' });
+    };
+
+    // HTTP Forge pm.test.warn(name, fn?) — records a warning. A thrown/rejected
+    // callback becomes warning detail; it never fails the request.
+    testFn.warn = (name: string, fn?: () => void | Promise<void>) => {
+        if (!fn) {
+            assertions.push({ name, passed: true, status: 'warned' });
+            return;
+        }
+        try {
+            const result = fn();
+            if (result && typeof (result as any).then === 'function') {
+                const promise = (result as Promise<void>).then(
+                    () => { assertions.push({ name, passed: true, status: 'warned' }); },
+                    (error: any) => { assertions.push({ name, passed: true, status: 'warned', message: error?.message || String(error) }); }
+                );
+                pendingTests.push(promise);
+            } else {
+                assertions.push({ name, passed: true, status: 'warned' });
+            }
+        } catch (error: any) {
+            assertions.push({ name, passed: true, status: 'warned', message: error?.message || String(error) });
+        }
     };
 
     // Postman-compatible pm.test.index() — index of the next test in execution order

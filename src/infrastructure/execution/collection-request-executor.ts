@@ -159,6 +159,8 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
         let prepared: PreparedRequest | null = null;
         let requestLocalWrites: Record<string, string> = {};
         let modifiedCollectionVariables: Record<string, string> = { ...this.collectionVariables };
+        let preScriptResult: unknown;
+        let postScriptResult: unknown;
 
         try {
             // Phase 1: Run pre-request scripts in shared session
@@ -174,6 +176,7 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
 
             if (preRequestScripts.length > 0) {
                 const preResult = await session.executePreRequest(preRequestScripts);
+                preScriptResult = preResult;
                 requestLocalWrites = preResult.requestLocalWrites || requestLocalWrites;
 
                 modifiedCollectionVariables = preResult.modifiedCollectionVariables || modifiedCollectionVariables;
@@ -356,7 +359,8 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
                 };
 
                 const postResult = await session.executePostResponse(postResponseScripts, responseContext);
-                assertions = postResult.testResults;
+                postScriptResult = postResult;
+                assertions = (postResult.testResults as unknown as TestAssertion[]) ?? [];
                 modifiedEnvironmentVariables = postResult.modifiedEnvironmentVariables || {};
                 requestLocalWrites = postResult.requestLocalWrites || requestLocalWrites;
 
@@ -378,12 +382,14 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
             }
 
             // Phase 7: Determine pass/fail
-            const assertionsPassed = assertions.length === 0 || assertions.every(a => a.passed);
+            const assertionsPassed = assertions.length === 0
+                || assertions.every(a => a.status ? a.status !== 'failed' : a.passed);
             const passed = assertions.length > 0
                 ? assertionsPassed
                 : requestToExecute.requestType === 'websocket'
                     ? response.status === 101
                     : (response.status >= 200 && response.status <= 302);
+            const warned = passed && assertions.some(a => a.status === 'warned');
 
             return {
                 requestId: request.id!,
@@ -400,13 +406,16 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
                 duration,
                 timestamp: Date.now(),
                 passed,
+                warned,
                 assertions,
                 modifiedVariables: currentVariables,
                 requestLocalWrites,
                 modifiedEnvironmentVariables,
                 modifiedCollectionVariables,
                 nextRequest,
-                visualizerData
+                visualizerData,
+                preScriptResult,
+                postScriptResult
             };
         } catch (error: any) {
             return this.handleError(request, prepared, error, startTime);
@@ -560,6 +569,7 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
             duration,
             timestamp: Date.now(),
             passed: false,
+            warned: false,
             assertions: [],
             error: errorMessage
         };
