@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigService } from '../infrastructure/config/config-service';
 import { ScriptExecutor } from '../infrastructure/script/script-executor';
 import { CollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor';
-import type { CollectionRequest } from '../types/types';
+import type { CollectionRequest, ExecutionRequest } from '../types/types';
+import type { ResolvedEnvironment } from '../types/environment-config';
+import type { IEnvironmentConfigService } from '../types/environment-config';
 
 vi.mock('../runtime/node-bootstrap', () => ({
     createNodeContainer: vi.fn(),
@@ -127,7 +129,7 @@ describe('SuiteExecutor observer and flow hooks', () => {
                     for (const key of Object.keys(globals)) delete globals[key];
                 },
                 dispose: () => {},
-            };
+            } as unknown as IEnvironmentConfigService;
 
             return {
                 testSuite: {
@@ -178,10 +180,10 @@ describe('SuiteExecutor observer and flow hooks', () => {
                         environmentConfig,
                         {
                             prepareRequest: async (
-                                request: CollectionRequest,
+                                request: ExecutionRequest,
                                 _environment: string,
-                                _resolvedEnv: unknown,
-                                variables: Record<string, unknown>
+                                _resolvedEnv: ResolvedEnvironment,
+                                variables: Record<string, string>
                             ) => {
                                 capturedVariables.push({ ...variables });
                                 return {
