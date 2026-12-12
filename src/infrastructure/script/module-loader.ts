@@ -30,7 +30,11 @@ export interface ModuleLoaderOptions {
     maxResolveDepth?: number;
     /** Output channel for logging (VS Code environment) */
     outputChannel?: {
-        appendLine: (message: string) => void;
+        appendLine?: (message: string) => void;
+        debug?: (message: string) => void;
+        info?: (message: string) => void;
+        warn?: (message: string) => void;
+        error?: (message: string) => void;
     };
 }
 
@@ -594,14 +598,19 @@ export class ModuleLoader {
     }
 
     private logDebug(message: string): void {
-        if (this.options.outputChannel) {
-            this.options.outputChannel.appendLine(`[ModuleLoader] ${message}`);
-        }
+        const ch = this.options.outputChannel;
+        if (!ch) return;
+        const msg = `[ModuleLoader] ${message}`;
+        if (typeof ch.debug === 'function') ch.debug(msg);
+        else if (typeof ch.appendLine === 'function') ch.appendLine(msg);
     }
 
     private logError(message: string): void {
-        if (this.options.outputChannel) {
-            this.options.outputChannel.appendLine(`[ModuleLoader ERROR] ${message}`);
+        const ch = this.options.outputChannel;
+        if (ch) {
+            const msg = `[ModuleLoader ERROR] ${message}`;
+            if (typeof ch.error === 'function') ch.error(msg);
+            else if (typeof ch.appendLine === 'function') ch.appendLine(msg);
         }
         console.error(`[ModuleLoader ERROR] ${message}`);
     }

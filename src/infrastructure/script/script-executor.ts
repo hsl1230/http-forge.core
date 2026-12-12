@@ -25,7 +25,7 @@ import {
     IScriptExecutor,
     PreRequestScriptContext
 } from './interfaces';
-import { createModuleLoader, createMomentShim, ModuleLoader } from './module-loader';
+import { createModuleLoader, createMomentShim, ModuleLoader, ModuleLoaderOptions } from './module-loader';
 import { RequestScriptSession } from './request-script-session';
 import { createExpectChain } from './script-factories';
 import { VariableScopeFactory } from './variable-scopes';
@@ -51,18 +51,10 @@ export class ScriptExecutor implements IScriptExecutor {
         private readonly secretRegistry?: SecretResolverRegistry,
         private readonly scopeMode: 'shared' | 'isolated' = 'shared',
         private readonly scriptTimeoutMs: number = 5000,
-        private outputChannel?: { appendLine: (message: string) => void }
+        private readonly outputChannel?: ModuleLoaderOptions['outputChannel']
     ) {
         this.modulePaths = [...modulePaths];
         this.baseModuleLoader = createModuleLoader(this.modulePaths, this.outputChannel ? { outputChannel: this.outputChannel } : undefined);
-    }
-
-    /**
-     * Wire an output channel so ModuleLoader diagnostics are written to it
-     * (in addition to the host console).
-     */
-    public setOutputChannel(channel: { appendLine: (message: string) => void } | undefined): void {
-        this.outputChannel = channel;
     }
 
     /**

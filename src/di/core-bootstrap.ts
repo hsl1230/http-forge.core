@@ -340,7 +340,11 @@ export function registerCoreServices(
                 configService.getModulePaths(),
                 c.resolve<SecretResolverRegistry>(ServiceIdentifiers.SecretResolverRegistry),
                 configService.getScriptScope(),
-                configService.getScriptTimeout()
+                configService.getScriptTimeout(),
+                // ModuleLoader diagnostics go to the host's console (the VS Code
+                // "HTTP Forge" Output channel) at debug level. When no console
+                // adapter is provided (CLI/Node), ModuleLoader falls back to stderr.
+                consoleService
             );
         }
     );
