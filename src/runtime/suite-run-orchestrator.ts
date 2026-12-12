@@ -16,6 +16,7 @@ import { InMemoryCookieJar } from '../infrastructure/cookie/in-memory-cookie-jar
 import type { ICookieJar } from '../infrastructure/script/interfaces';
 import type { ISuiteRunObserver } from './suite-run-observer';
 import type { NodeExecutionOutcome } from './suite-flow-runner';
+import type { SuiteRunScope } from '../infrastructure/test-suite/composite-plan';
 import { JUnitReportGenerator } from '../infrastructure/test-suite/junit-report-generator';
 import { shouldGenerateReports } from './execution-helpers';
 
@@ -39,7 +40,7 @@ export interface SuiteRunOrchestratorDeps {
   maxNodeLoopIterations: number;
   suiteDir: string | undefined;
   requestResolver: any;
-  rootNodes: any[];
+  runScopes: SuiteRunScope;
   eligibleRequestCount: number;
   estimatedTotalRequests: number;
   flowState: any;
@@ -106,19 +107,7 @@ export class SuiteRunOrchestrator {
     };
 
     try {
-      for (let batchStart = 1; batchStart <= d.iterations; batchStart += d.concurrency) {
-        if (d.abortCtrl.signal.aborted) break;
-        const batchEnd = Math.min(batchStart + d.concurrency - 1, d.iterations);
-        const batch = Array.from({ length: batchEnd - batchStart + 1 }, (_, i) => batchStart + i);
-        const outcomes = await Promise.all(batch.map((iter) => this.runIteration(iter)));
-        const jumped = outcomes.find((o) => o.jumpTo !== undefined);
-        if (jumped) {
-          if (typeof jumped.jumpTo === 'string') {
-            d.observer?.onLog?.('warn', `pm.setNextRequest target "${jumped.jumpTo}" was not found; stopping run`);
-          }
-          break;
-        }
-      }
+      await this.runScope(d.runScopes, { jumped: false });
       status = d.abortCtrl.signal.aborted ? 'aborted' : 'completed';
     } catch (err) {
       status = 'error';
@@ -159,7 +148,40 @@ export class SuiteRunOrchestrator {
     return { status, runError, reportPath, junitPath, durationMs };
   }
 
-  private async runIteration(iter: number): Promise<NodeExecutionOutcome> {
+  /**
+   * Run one folder scope: setup hooks once, child folders, this folder's suites
+   * for every iteration, then teardown hooks once. Teardown runs even when the
+   * suites (or a child scope) fail (spec §3.4 / §4.2).
+   */
+  private async runScope(scope: SuiteRunScope, state: { jumped: boolean }): Promise<void> {
+    const d = this.deps;
+    await d.flowRunner.executeNodes(1, scope.setup);
+    try {
+      for (const child of scope.children) {
+        if (state.jumped || d.abortCtrl.signal.aborted) break;
+        await this.runScope(child, state);
+      }
+      if (state.jumped) return;
+      for (let batchStart = 1; batchStart <= d.iterations; batchStart += d.concurrency) {
+        if (d.abortCtrl.signal.aborted) break;
+        const batchEnd = Math.min(batchStart + d.concurrency - 1, d.iterations);
+        const batch = Array.from({ length: batchEnd - batchStart + 1 }, (_, i) => batchStart + i);
+        const outcomes = await Promise.all(batch.map((iter) => this.runIteration(iter, scope.nodes)));
+        const jumped = outcomes.find((o) => o.jumpTo !== undefined);
+        if (jumped) {
+          if (typeof jumped.jumpTo === 'string') {
+            d.observer?.onLog?.('warn', `pm.setNextRequest target "${jumped.jumpTo}" was not found; stopping run`);
+          }
+          state.jumped = true;
+          break;
+        }
+      }
+    } finally {
+      await d.flowRunner.executeNodes(1, scope.teardown);
+    }
+  }
+
+  private async runIteration(iter: number, nodes: any[]): Promise<NodeExecutionOutcome> {
     const d = this.deps;
     const row = d.dataRows.length > 0
       ? d.dataRows[(iter - 1) % d.dataRows.length]
@@ -168,6 +190,6 @@ export class SuiteRunOrchestrator {
     if (Object.keys(row).length > 0) {
       d.flowState.vars = { ...d.flowState.vars, ...row };
     }
-    return d.flowRunner.executeNodes(iter, d.rootNodes);
+    return d.flowRunner.executeNodes(iter, nodes);
   }
 }

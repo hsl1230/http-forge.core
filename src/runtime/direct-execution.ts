@@ -26,7 +26,6 @@ import { ResultStorageService } from '../infrastructure/test-suite/result-storag
 import type { Collection } from '../types/collection';
 import type { TestSuite } from '../infrastructure/test-suite/interfaces';
 import { TestSuiteStore } from '../infrastructure/test-suite/test-suite-store';
-import * as path from 'path';
 import type { ExecutionResult } from '../types/types';
 import {
   findRequestInCollection,
@@ -62,7 +61,6 @@ import type {
   RunSuitesOptions
 } from './runtime-contracts';
 import { SuiteExecutor } from './suite-executor';
-import { discoverHookChain, loadSuiteFromFile, resolveHookPath } from '../infrastructure/test-suite/hook-discovery';
 
 /**
  * Resolve the target collection from run options, accepting either an exact
@@ -506,30 +504,9 @@ export async function runSuite(options: RunSuiteOptions): Promise<unknown> {
       maxNodeLoopIterations: options.maxNodeLoopIterations
     };
 
-    // Folder-level hook suites: bracket the suite with its hook chain.
-    const { setups, teardowns } = discoverHookChain(suitesDir, suite.folderPath || '');
-    let primaryResult: unknown;
-    try {
-      for (const setupPath of setups) {
-        const hookSuite = loadSuiteFromFile(setupPath);
-        if (!hookSuite) continue;
-        const hookStore = new TestSuiteStore(container.collection);
-        hookStore.setSuite(hookSuite);
-        hookStore.setSuiteDir(path.dirname(setupPath));
-        await new SuiteExecutor(container, path.dirname(setupPath), hookStore).execute(hookSuite, args, 'suite');
-      }
-      primaryResult = await new SuiteExecutor(container, suiteDir, suiteStore).execute(suite, args, 'suite');
-    } finally {
-      for (const teardownPath of teardowns) {
-        const hookSuite = loadSuiteFromFile(teardownPath);
-        if (!hookSuite) continue;
-        const hookStore = new TestSuiteStore(container.collection);
-        hookStore.setSuite(hookSuite);
-        hookStore.setSuiteDir(path.dirname(teardownPath));
-        await new SuiteExecutor(container, path.dirname(teardownPath), hookStore).execute(hookSuite, args, 'suite');
-      }
-    }
-    return primaryResult;
+    // Folder-level hook suites are applied by `SuiteExecutor` (§3.1), so the
+    // standalone run is one bracketed execution.
+    return await new SuiteExecutor(container, suiteDir, suiteStore).execute(suite, args, 'suite');
   } catch (err) {
     throw err;
   } finally {

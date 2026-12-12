@@ -1,92 +1,55 @@
 /**
- * Auto-generated composite run plans (folder-hooks spec §5.4).
+ * Run plans for folder-hooks (spec §3.1, §3.3, §5.4).
  *
- * A composite plan references each suite through an external suite block
- * (`"type": "suite"`) instead of inlining its content as a block. Folder-level
- * `_setup`/`_teardown` hook suites bracket the plan exactly once per folder.
- * The plan is in-memory and is never persisted as a file.
+ * - `buildCompositeNodes` builds the node graph of a composite run: each suite
+ *   is an external suite block (`"type": "suite"`). The graph contains **only
+ *   real suites** — folder hooks are never part of it.
+ * - `buildSuiteRunScopes` builds the runner-owned scope tree that brackets the
+ *   run: `_setup` hooks root-first, the folder's suites, then `_teardown` hooks
+ *   leaf-first. Hook suites are collected here, so they execute exactly once
+ *   per run regardless of iterations, and their teardown always runs.
+ *
+ * Plans are in-memory and never persisted.
  */
 
 import * as crypto from 'crypto';
 import type { TestSuite } from './interfaces';
 import { resolveHookPath } from './hook-discovery';
-import { suiteRefForSuite, suiteRefFromFilePath } from './suite-ref';
+import { isHookSuiteRef, suiteRefForSuite, suiteRefFromFilePath } from './suite-ref';
 
-/** Build the node graph for a composite run (hooks deduped, suites as suite nodes). */
-export function buildCompositeNodes(suites: TestSuite[], suitesDir?: string): any[] {
-    const byFolder = new Map<string, TestSuite[]>();
-    for (const suite of suites) {
-        const folder = String(suite.folderPath ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-        if (!byFolder.has(folder)) byFolder.set(folder, []);
-        byFolder.get(folder)!.push(suite);
-    }
+/** Build the node graph for a composite run (suites as external suite blocks). */
+export function buildCompositeNodes(suites: TestSuite[], _suitesDir?: string): any[] {
+    const folderOf = (suite: TestSuite): string =>
+        String(suite.folderPath ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
 
-    // Every folder on the path from the root to a suite's folder.
-    const allFolders = new Set<string>();
-    for (const folder of byFolder.keys()) {
-        let current = folder;
-        while (current) {
-            allFolders.add(current);
-            const index = current.lastIndexOf('/');
-            current = index === -1 ? '' : current.slice(0, index);
-        }
-        allFolders.add('');
-    }
-
-    const nodes: any[] = [];
-
-    const emitHook = (folder: string, hookName: '_setup' | '_teardown'): void => {
-        if (!suitesDir) return;
-        const hookPath = resolveHookPath(suitesDir, folder, hookName);
-        if (!hookPath) return;
-        nodes.push({
-            type: 'suite',
-            name: hookName,
-            suiteRef: suiteRefFromFilePath(suitesDir, hookPath),
-            hook: true,
-            enabled: true,
-        });
-    };
-
-    const runFolder = (folder: string): void => {
-        emitHook(folder, '_setup');
-
-        const children = [...allFolders]
-            .filter((candidate) => {
-                if (candidate === folder) return false;
-                const parent = candidate.includes('/')
-                    ? candidate.slice(0, candidate.lastIndexOf('/'))
-                    : '';
-                return parent === folder;
-            })
-            .sort();
-        for (const child of children) runFolder(child);
-
-        const suitesHere = [...(byFolder.get(folder) ?? [])]
-            .sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? '')));
-        for (const suite of suitesHere) {
-            nodes.push({
+    return suites
+        // Hook suites are executed by the runner's hook brackets, never as suites.
+        .filter((suite) => !isHookSuiteRef(suite.id) && !isHookSuiteRef(suite.name ?? ''))
+        // Execution order: sibling folders sorted, then suites by name.
+        .sort((a, b) => {
+            const byFolder = folderOf(a).localeCompare(folderOf(b));
+            return byFolder !== 0 ? byFolder : String(a.name ?? '').localeCompare(String(b.name ?? ''));
+        })
+        .map((suite) => {
+            const folder = folderOf(suite);
+            return {
                 type: 'suite',
                 name: suite.name || suite.id,
                 suiteRef: suiteRefForSuite(suite),
+                // Carried for the runner's folder scopes; never persisted.
+                folderPath: folder || undefined,
                 // §3.5: pm.variables (and cookies) reset between suites and hooks.
                 isolate: true,
                 // A broken suite must not silently drop the rest of the plan.
                 continueOnError: true,
                 enabled: true,
-            });
-        }
-
-        emitHook(folder, '_teardown');
-    };
-
-    runFolder('');
-    return nodes;
+            };
+        });
 }
 
 /**
  * Build a virtual composite suite from multiple suites. Each suite becomes an
- * external suite block; folder hooks bracket the plan once per folder.
+ * external suite block; folder hooks are applied by the runner, not the plan.
  */
 export function buildCompositeSuite(
     suites: TestSuite[],
@@ -121,4 +84,110 @@ export function buildCompositeSuiteId(suiteIds: readonly string[]): string {
         .digest('hex')
         .slice(0, 16);
     return `composite-${digest}`;
+}
+
+/**
+ * One folder scope of a run. Hooks are executed by the runner around the
+ * scope's children suites, exactly once per run (spec §3.1 / §3.3).
+ */
+export interface SuiteRunScope {
+    setup: any[];
+    children: SuiteRunScope[];
+    nodes: any[];
+    teardown: any[];
+}
+
+export interface SuiteRunEntry {
+    folderPath?: string;
+    nodes: any[];
+}
+
+interface FolderScope {
+    children: Map<string, FolderScope>;
+    nodes: any[];
+}
+
+/**
+ * Build the folder scope tree for a run: every ancestor folder of each entry
+ * gets a scope, and a folder's own `_setup`/`_teardown` hooks bracket exactly
+ * that scope. Missing hooks are skipped silently.
+ */
+export function buildSuiteRunScopes(entries: SuiteRunEntry[], suitesDir?: string): SuiteRunScope {
+    const root: FolderScope = { children: new Map(), nodes: [] };
+
+    for (const entry of entries) {
+        const segments = String(entry.folderPath ?? '')
+            .replace(/\\/g, '/')
+            .replace(/^\/+|\/+$/g, '')
+            .split('/')
+            .filter(Boolean);
+        let scope = root;
+        for (const segment of segments) {
+            let child = scope.children.get(segment);
+            if (!child) {
+                child = { children: new Map(), nodes: [] };
+                scope.children.set(segment, child);
+            }
+            scope = child;
+        }
+        scope.nodes.push(...(Array.isArray(entry.nodes) ? entry.nodes : []));
+    }
+
+    const hookNodes = (folder: string, name: '_setup' | '_teardown'): any[] => {
+        const hookPath = suitesDir ? resolveHookPath(suitesDir, folder, name) : null;
+        // Runner-owned hook wrapper — exempt from the hook-target validation rule (§5.2).
+        return hookPath
+            ? [{ type: 'suite', suiteRef: suiteRefFromFilePath(suitesDir!, hookPath), hook: true }]
+            : [];
+    };
+
+    const emit = (scope: FolderScope, folder: string): SuiteRunScope => ({
+        setup: hookNodes(folder, '_setup'),
+        children: [...scope.children.keys()].sort()
+            .map((key) => emit(scope.children.get(key)!, folder ? `${folder}/${key}` : key)),
+        nodes: scope.nodes,
+        teardown: hookNodes(folder, '_teardown'),
+    });
+
+    return emit(root, '');
+}
+
+/** Flatten a scope tree into the hook + suite nodes it will execute. */
+export function flattenRunScopes(scope: SuiteRunScope): any[] {
+    return [
+        ...scope.setup,
+        ...scope.children.flatMap(flattenRunScopes),
+        ...scope.nodes,
+        ...scope.teardown,
+    ];
+}
+
+/**
+ * Resolve the run scopes for a standalone suite run:
+ * - a composite plan (temporary) is grouped by each suite block's folder;
+ * - any other suite is bracketed by its own folder hook chain;
+ * - hook suites and collection runs are never bracketed.
+ */
+export function buildSuiteRunScopesForSuite(
+    suite: TestSuite,
+    rootNodes: any[],
+    suitesDir?: string
+): SuiteRunScope {
+    const unbracketed: SuiteRunScope = { setup: [], children: [], nodes: rootNodes, teardown: [] };
+    if (!suitesDir) return unbracketed;
+    if (isHookSuiteRef(suite.id) || isHookSuiteRef(suite.name ?? '')) return unbracketed;
+
+    if ((suite as any).isTemporary === true) {
+        const suiteNodes = rootNodes.filter((node) => node && node.type === 'suite');
+        if (suiteNodes.length === 0) return unbracketed;
+        return buildSuiteRunScopes(
+            suiteNodes.map((node) => ({ folderPath: node.folderPath, nodes: [node] })),
+            suitesDir
+        );
+    }
+
+    return buildSuiteRunScopes(
+        [{ folderPath: (suite as any).folderPath, nodes: rootNodes }],
+        suitesDir
+    );
 }

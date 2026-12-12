@@ -81,7 +81,10 @@ const external = [
 // Raised to 845 KB (2026-12) for OS trust-store parity: appending a user CA
 // (`HTTP_FORGE_CA_CERT` / `caPath`) to Node's bundled roots so corporate TLS
 // inspection works on Windows (~1 KB minified).
-const SIZE_BUDGET_BYTES = 845 * 1024;
+// Raised to 846 KB (2026-12) for the folder-hook run-scope runner: hooks are
+// executed by the suite runner once per run (nested folder scopes, teardown in
+// a finally) instead of being emitted into composite plans (~0.5 KB minified).
+const SIZE_BUDGET_BYTES = 846 * 1024;
 
 async function build() {
   const commonConfig = {
