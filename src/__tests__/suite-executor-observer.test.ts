@@ -742,6 +742,28 @@ describe('SuiteExecutor observer and flow hooks', () => {
         ]);
     });
 
+    it('evaluates node conditions with the environment variable fallback', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const suite = createSuite({
+            id: 'condition-suite',
+            nodes: [requestNode(
+                { requestId: 'A', name: 'A', method: 'GET' },
+                { condition: `pm.variables.get('loggedIn') === 'true'` }
+            )],
+        });
+        // Seed before creating the container: its collection handle is bound at creation.
+        seed(workspace, suite, [createRequest({ id: 'A', name: 'A', url: 'http://example.test/a' })]);
+
+        const container = (createNodeContainer as any)(workspace);
+        container.environmentConfig.setEnvironmentVariable('loggedIn', 'true', 'dev');
+
+        await new SuiteExecutor(container).execute(suite, {}, 'suite');
+
+        expect(executedUrls).toEqual(['http://example.test/a']);
+    });
+
     it('isolates a syntax error in one composite suite and continues with the next', async () => {
         const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
         workspaces.push(workspace);

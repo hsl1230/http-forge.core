@@ -147,6 +147,14 @@ export interface RunRequestOptions {
 
   /** Additional machine-readable reports to generate, e.g. ['junit'] */
   reporters?: string[];
+
+  /**
+   * Called with script console output as it is produced, tagged with the
+   * request name and the phase (`pre-request` / `post-response` / `error`).
+   * Hosts that mirror the VS Code `HTTP Forge` channel use this to keep
+   * severity and origin for each line.
+   */
+  onConsoleOutput?: ConsoleOutputCallback;
 }
 
 /**

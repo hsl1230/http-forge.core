@@ -5,6 +5,31 @@ All notable changes to @http-forge/core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- Project-local state file (`.http-forge/.cache/state.json`) holding the selected environment, shared by every client (VS Code, CLI, MCP). Selecting an environment in one client makes the others start in the same environment, so the same suite/composite run targets the same backends. The VS Code workspace selection is mirrored into the file on first activation (migration) and remains the fallback when the file is absent; `--env` / `HTTP_FORGE_ENV` still win.
+
+## 1.2.1 - 2026-12-12
+
+### Added
+
+- ModuleLoader diagnostics now support an optional output channel for logging, with improved logging methods and simplified script-executor wiring.
+- Folder hook bracketing: `_setup`/`_teardown` (flat or directory format) bracket standalone and composite suite runs; external `type: "suite"` nodes execute referenced suite files inline; composite runs use external suite blocks with `suiteRef` resolution.
+- New `folder-hook-bracketing` test coverage and expanded suite-executor observer tests.
+
+### Changed
+
+- `composite-plan` refactored for referenced-suite materialization at execution time, with fast-fail validation for missing refs, hooks-as-targets, and circular references.
+- `direct-execution`, `suite-executor`, and `suite-run-orchestrator` updated to support the enhanced suite execution flow.
+
+### Fixed
+
+- Test typing: completed the partial `IEnvironmentConfigService` mock in `suite-executor-observer.test.ts`.
+
+- Suite node `condition` expressions now read `pm.variables` through the merged scope (local run state → iteration data → environment → globals), matching `pm.variables` inside scripts, so a condition can use a value written only to the environment — for example by a folder `_setup` hook — without copying it into run-state first. `pm.variables.has()` and `toObject()` follow the same cascade; `pm.variables.set()` still shadows the environment for that key.
+
 ## 1.2.0 - 2026-12-11
 
 ### Added

@@ -82,6 +82,7 @@ export type {
 export {
     createNodeContainer
 } from './runtime/node-bootstrap';
+export { NodeKeyValueStore } from './runtime/node-adapters';
 
 // ============================================================
 // Types - Core data types and platform abstractions
@@ -409,6 +410,7 @@ export type {
 // Config - Configuration service
 // ============================================================
 export { CONFIG_FILES, ConfigService, DEFAULT_CONFIG, ROOT_DIRECTORIES } from './infrastructure/config';
+export { getProjectStatePath } from './infrastructure/config/project-state';
 export type {
     DiscoveryConfig, EnvironmentsConfig, HttpForgeConfig, IConfigService,
     McpConfig, McpCorsConfig, McpToolMode,

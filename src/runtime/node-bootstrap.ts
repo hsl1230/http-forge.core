@@ -7,6 +7,7 @@
 
 import * as path from 'path';
 import { registerCoreServices } from '../di/core-bootstrap';
+import { getProjectStatePath } from '../infrastructure/config/project-state';
 import type { PlatformAdapters } from '../di/platform-adapters';
 import { ServiceContainer } from '../di/service-container';
 import { NodeFileWatcherFactory, NodeKeyValueStore, NodeNotificationService } from './node-adapters';
@@ -54,6 +55,8 @@ export function bootstrapNodeRuntime(options: NodeBootstrapOptions): ServiceCont
     fileWatcherFactory: new NodeFileWatcherFactory(),
     notificationService: new NodeNotificationService(),
     globalStore: new NodeKeyValueStore(globalStorePath),
+    // Shared with VS Code so suite runs start in the same environment.
+    projectStore: new NodeKeyValueStore(getProjectStatePath(workspaceFolder)),
     // Omit secretStore and browserService for now (no OAuth2 in CLI/direct mode)
     applicationInfo: appInfo || { name: 'http-forge-cli', version: '0.1.0' },
     // CLI runs are stateless — script-written overrides stay in-memory only

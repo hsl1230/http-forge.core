@@ -184,6 +184,7 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
       folderScriptsChain: found.folderScriptsChain,
       collectionName: collection.name,
       collectionAuth: collection.auth,
+      onConsoleOutput: options.onConsoleOutput,
       cookieJar: options.cookieJar ?? new InMemoryCookieJar(),
       webSocketClient: container.webSocketClient,
       socketIoClient: container.socketIoClient,
