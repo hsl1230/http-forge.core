@@ -10,6 +10,7 @@
 
 import { generateId } from '../../utils/helpers';
 import type { KeyValueEntry, RequestBody, UnifiedCollection, UnifiedFolder, UnifiedRequest } from '../../types/types';
+import { generateAssertionsFromResponse } from '../analysis/response-assertions';
 
 /** Structured representation of a single HAR entry converted to a request. */
 export interface ParsedHarRequest {
@@ -27,6 +28,8 @@ export interface ParsedHarRequest {
   responseTimeMs?: number;
   /** HAR content type of the response body (if any). */
   responseContentType?: string;
+  /** Observed response body text from the HAR entry (if any). */
+  responseBody?: string;
 }
 
 export interface HarImportOptions {
@@ -36,6 +39,11 @@ export interface HarImportOptions {
   skipFailed?: boolean;
   /** Only include entries whose URL hostname matches this value. */
   filterHost?: string;
+  /**
+   * Derive a post-response assertion script for each request from the observed
+   * response (status, content type, body shape). Default: false.
+   */
+  generateAssertions?: boolean;
 }
 
 /** Data extracted from a parsed HAR body, when it looks like JSON. */
@@ -82,7 +90,11 @@ export function parseHar(
     requests.push(convertEntry(entry));
   }
 
-  const collection = buildCollection(requests, options.collectionName ?? 'Imported from HAR');
+  const collection = buildCollection(
+    requests,
+    options.collectionName ?? 'Imported from HAR',
+    options.generateAssertions === true
+  );
   return { requests, collection };
 }
 
@@ -125,6 +137,10 @@ function convertEntry(entry: any): ParsedHarRequest {
     responseStatus: entry.response?.status,
     responseTimeMs: typeof entry.time === 'number' ? entry.time : undefined,
     responseContentType: entry.response?.content?.mimeType,
+    responseBody:
+      typeof entry.response?.content?.text === 'string'
+        ? entry.response.content.text
+        : undefined,
   };
 }
 
@@ -197,7 +213,8 @@ function deriveName(method: string, url: string): string {
 
 function buildCollection(
   requests: ParsedHarRequest[],
-  collectionName: string
+  collectionName: string,
+  generateAssertions = false
 ): UnifiedCollection {
   const folders = new Map<string, UnifiedFolder>();
 
@@ -220,7 +237,7 @@ function buildCollection(
       items.push(folder);
     }
 
-    folder.items.push(toUnifiedRequest(req));
+    folder.items.push(toUnifiedRequest(req, generateAssertions));
   }
 
   return {
@@ -232,7 +249,7 @@ function buildCollection(
   };
 }
 
-function toUnifiedRequest(req: ParsedHarRequest): UnifiedRequest {
+function toUnifiedRequest(req: ParsedHarRequest, generateAssertions = false): UnifiedRequest {
   const headers = req.headers.map((h) => ({ ...h }));
 
   if (req.cookies.length > 0) {
@@ -269,6 +286,17 @@ function toUnifiedRequest(req: ParsedHarRequest): UnifiedRequest {
         }
       : undefined,
   };
+
+  if (generateAssertions) {
+    const script = generateAssertionsFromResponse({
+      status: req.responseStatus,
+      contentType: req.responseContentType,
+      body: req.responseBody,
+    });
+    if (script) {
+      request.scripts = { ...(request.scripts ?? {}), postResponse: script };
+    }
+  }
 
   return request;
 }

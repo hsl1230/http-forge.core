@@ -1070,6 +1070,9 @@ blocks from:
   `buildCollectionBusinessContext`
 - Workspace knowledge — `gatherWorkspaceKnowledge` reads `.http-forge/knowledge/**/*.md`,
   `README.md`, and `AGENTS.md`
+- Workspace skills — `gatherWorkspaceSkills` / `workspaceKnowledgeSource` appends
+  `.http-forge/skills/**/*.md` skill definitions (README files excluded); the shared
+  `listWorkspaceSkills` / `readWorkspaceSkill` helpers back `list_skills` / `get_skill`
 - Test-run results — `buildRunResultsContext`
 - Pluggable sources — `registerKnowledgeSource` / `ApiKnowledgeSource`
   (`collection`, `openapi`, `discovered-code`, `workspace-knowledge`, `run-results`)
@@ -1467,10 +1470,18 @@ Tier 5 — Agentic AI + gap-closure (added v0.6)
   suggest_env_vars, apply_env_vars,
   get_requests_for_enhancement, apply_request_enhancements,
   ai_suggest_env_vars, ai_enhance_collection,
+  suggest_structural_improvements, apply_structural_improvements,
+  list_skills, get_skill,
   analyze_coverage, ai_analyze_coverage,
   generate_request_from_intent, validate_against_spec,
   generate_scenarios, heal_assertions, generate_iteration_data
 ```
+
+> `suggest_structural_improvements` emits actionable suggestions (`rename`, `duplicate`,
+> `merge`, `move`, `reorder`, `remove`) and `apply_structural_improvements` applies them,
+> including `targetFolder` for folder restructures and `order` for reordering. Skills
+> returned by `list_skills` / `get_skill` come from `.http-forge/skills/` and are also
+> injected into prompts through the workspace knowledge source.
 
 ---
 

@@ -35,11 +35,14 @@ This folder is the **HTTP Forge workspace root**. Do not create a nested `.http-
 http-forge run collection <name> --env <env> --json
 http-forge run suite <name> --json
 http-forge run request <name> --collection <ref> --json
+http-forge run collection <name> --env <env> --agent   # LLM-friendly JSON + next steps (all run modes)
 http-forge discover --path <project> --output json
 http-forge generate-suite --path <project> --collection <ref> [--run]
 http-forge architect "intent" --apply
 http-forge qa --path <project> --collection <ref> --base-url <url>
 http-forge drift --path <project>
+http-forge skills list                         # workspace skills (.http-forge/skills)
+http-forge mock --collection <ref> --port 3001
 ```
 
 ### Key paths
@@ -51,6 +54,7 @@ assets/suites/{suite-id}/suite.json        — test suite
 assets/suites/{suite-id}/scripts/*.js      — external suite scripts
 assets/suites/{suite-id}/blocks/*.block.json — external suite blocks
 .http-forge/knowledge/**/*.md             — business context for AI
+.http-forge/skills/**/*.md                — reusable AI skills (injected into prompts)
 ```
 
 ### Template syntax
@@ -77,6 +81,8 @@ assets/suites/{suite-id}/blocks/*.block.json — external suite blocks
 | Design new API from intent | CLI `http-forge architect` or MCP `design_api_from_intent` |
 | Verify existing backend E2E | CLI `http-forge qa` or MCP `qa_api` |
 | Discover endpoints from source | CLI `http-forge discover` or MCP `create_request_from_endpoint` |
+| Improve collection structure | MCP `suggest_structural_improvements` then `apply_structural_improvements` |
+| Mock an API locally | CLI `http-forge mock --collection <ref>` or `--spec`/`--intent` |
 
 **Rule:** Never use MCP/CLI to discover structure — read the JSON files directly.
 
@@ -171,7 +177,7 @@ Folders are derived from the directory structure on disk. External changes (term
 
 ## AI Skills (`.http-forge/skills/`)
 
-Default skill prompts are installed under `.http-forge/skills/` (refreshed by `http-forge ensure-workspace --apply`). Read the relevant skill before acting: `create-collection`, `create-test-suite`, `generate-tests`, `diagnose-failure`, `maintain-test-suite`, `safe-suite-regeneration`, etc.
+Default skill prompts are installed under `.http-forge/skills/` (refreshed by `http-forge ensure-workspace --apply`). List and read them with `http-forge skills list` / `http-forge skills run <name>` or MCP `list_skills` / `get_skill`. Read the relevant skill before acting: `create-collection`, `create-test-suite`, `generate-tests`, `diagnose-failure`, `maintain-test-suite`, `safe-suite-regeneration`, `ci-setup`, `bump-collection-version`. Skills are also injected into AI prompts alongside `.http-forge/knowledge/` (README files are skipped).
 
 ## Workspace AI Context (`llms.txt`)
 
@@ -362,6 +368,7 @@ See Quick Reference above for the full list. Add `--include report` for HTML rep
 - **Discovery:** `create_request_from_endpoint`, `generate_test_suite`, `suggest_workflow`, `generate_workflow`, `check_drift`, `propose_update`
 - **QA:** `qa_api`
 - **Design:** `design_api_from_intent`
+- **Skills & structure:** `list_skills`, `get_skill`, `suggest_structural_improvements`, `apply_structural_improvements`
 - **Management:** `list_collections`, `list_requests`, `get_request`, `create_request`, `update_request`, `create_suite`, `add_suite_requests`
 
 ### Reports

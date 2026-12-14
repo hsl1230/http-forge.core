@@ -13,6 +13,8 @@ import {
   buildRequestBusinessContext,
   buildRunResultsContext,
   gatherWorkspaceKnowledge,
+  gatherWorkspaceSkills,
+  workspaceKnowledgeSource,
 } from '../infrastructure/ai/ai-context';
 import type { Collection, CollectionRequestItem } from '../types/collection';
 import type { McpRunRecord } from '../runtime/mcp-run-store';
@@ -133,6 +135,49 @@ describe('gatherWorkspaceKnowledge', () => {
 
     const ctx = gatherWorkspaceKnowledge(dir);
     expect(ctx.length).toBeLessThanOrEqual(5000);
+
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('gatherWorkspaceSkills', () => {
+  it('returns empty for a missing workspace or skills directory', () => {
+    expect(gatherWorkspaceSkills('/nonexistent/workspace')).toBe('');
+    expect(gatherWorkspaceSkills(undefined)).toBe('');
+  });
+
+  it('reads skill markdown files with their relative label', () => {
+    const dir = '/tmp/opencode/ai-skills-test-workspace';
+    const fs = require('fs');
+    const path = require('path');
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(path.join(dir, '.http-forge', 'skills', 'auth'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, '.http-forge', 'skills', 'auth', 'token-flow.md'),
+      '---\nname: Token flow\ndescription: Reuse the auth token variable\n---\nAlways read {{authToken}}.'
+    );
+
+    const ctx = gatherWorkspaceSkills(dir);
+    expect(ctx).toContain('Skill: auth/token-flow.md');
+    expect(ctx).toContain('Reuse the auth token variable');
+    expect(ctx).toContain('Always read {{authToken}}.');
+
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('is included in the workspace knowledge source snapshot', () => {
+    const dir = '/tmp/opencode/ai-skills-source-test-workspace';
+    const fs = require('fs');
+    const path = require('path');
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(path.join(dir, '.http-forge', 'skills'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, '.http-forge', 'skills', 'workflow.md'),
+      'Generate CRUD suites in this order: create, read, update, delete.'
+    );
+
+    const snap = workspaceKnowledgeSource(dir).snapshot();
+    expect(snap.body).toContain('Generate CRUD suites in this order');
 
     fs.rmSync(dir, { recursive: true, force: true });
   });

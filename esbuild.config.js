@@ -87,7 +87,12 @@ const external = [
 // Raised to 847 KB (2026-12) for host console routing: run options accept an
 // injected `consoleService` so CLI/MCP hosts render ModuleLoader diagnostics in
 // their HTTP Forge console instead of the terminal (~0.2 KB minified).
-const SIZE_BUDGET_BYTES = 847 * 1024;
+// Raised to 866 KB (2026-12) for the AI feature-parity pass: workspace skills
+// in the shared knowledge context, fully-applicable structural suggestions
+// (move/merge/reorder/duplicate/remove), the shared mock-server module
+// (collection/AI/OpenAPI routes), coverage report + trend + HTML export, and
+// HAR response-sample assertion generation (~19 KB minified).
+const SIZE_BUDGET_BYTES = 866 * 1024;
 
 async function build() {
   const commonConfig = {

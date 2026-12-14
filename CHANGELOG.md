@@ -5,10 +5,15 @@ All notable changes to @http-forge/core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 1.2.2 - 2026-12-14
 
 ### Added
 
+- Workspace skills are now part of the shared AI context: `workspaceKnowledgeSource` appends `.http-forge/skills/**/*.md` (README files excluded), so every AI prompt that already requests business context also receives workspace skills. New shared helpers `listWorkspaceSkills`, `readWorkspaceSkill`, and `workspaceSkillsDir` (`src/infrastructure/ai/skills.ts`) power the MCP skill handlers, CLI, and extension instead of duplicating frontmatter parsing.
+- Structural collection improvements are now fully actionable: `suggestStructuralImprovements` emits duplicate-name renames, whitespace normalization, identical method+URL merges, empty-folder removals, URL-segment folder grouping (`move`), and alphabetical request ordering (`reorder`); `applyStructuralSuggestions` applies `rename`, `duplicate`, `merge`, `move`, `reorder`, and `remove`, and the MCP `apply_structural_improvements` tool forwards `targetFolder`/`order`.
+- Mock server module (`src/infrastructure/mock/mock-server.ts`): `buildMockRoutesFromCollection` derives routes from collections (stripping `{{base_url}}` template variables and query strings), `generateMockResponses` / `generateMockRoutesFromIntent` / `generateMockRoutesFromSpec` produce AI responses with deterministic fallbacks, and `createMockServer` serves method/path matching (including `:param` / `{param}` segments) with CORS and 404 handling.
+- Coverage report module (`src/infrastructure/analysis/coverage-report.ts`): `computeCoverage` (suite-node references by id or method+name), `buildCoverageTrend` (reads stored run manifests), and `renderCoverageReportHtml` (summary, trend bars, heatmap, endpoint table, and an Export HTML button with nonce-aware CSP).
+- Response assertion generation (`src/infrastructure/analysis/response-assertions.ts`): `generateAssertionsFromResponse` derives deterministic `pm.test()` assertions from one observed status/content-type/JSON body. HAR parsing records the observed `responseBody` and accepts `generateAssertions: true` to attach a generated post-response script to each request.
 - `RunSuiteOptions` / `RunSuitesOptions` / `RunCollectionOptions` accept an injected `consoleService`, so hosts that render a console channel (the CLI viewer) receive run-time diagnostics — ModuleLoader module loads/cache hits, file-watcher reloads — instead of them landing on the terminal. `createNodeContainerWithOptions` is exported for the same purpose.
 - Project-local state file (`.http-forge/.cache/state.json`) holding the selected environment, shared by every client (VS Code, CLI, MCP). Selecting an environment in one client makes the others start in the same environment, so the same suite/composite run targets the same backends. The VS Code workspace selection is mirrored into the file on first activation (migration) and remains the fallback when the file is absent; `--env` / `HTTP_FORGE_ENV` still win.
 

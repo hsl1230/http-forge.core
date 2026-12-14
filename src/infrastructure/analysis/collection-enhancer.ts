@@ -13,7 +13,7 @@ import { extractJsonFromLlm, withAiRetry } from '../ai/ai-utils';
 import { assembleBusinessContext, requestKnowledgeSource } from '../ai/ai-context';
 import { AiProposalService } from '../ai/proposals/proposal-service';
 import type { AiArtifactProposal } from '../ai/proposals/types';
-import type { Collection, CollectionItem, CollectionRequestItem, ICollectionService } from '../../types/collection';
+import type { Collection, CollectionFolderItem, CollectionItem, CollectionRequestItem, ICollectionService } from '../../types/collection';
 import type { IAiProvider } from '../ai/ai-provider';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -248,70 +248,159 @@ function extractBodyContent(r: CollectionRequestItem): string | undefined {
 // ─── Structural Improvements ──────────────────────────────────────────────────
 
 export interface StructuralSuggestion {
-    type: 'rename' | 'move' | 'merge' | 'split' | 'reorder' | 'duplicate';
+    type: 'rename' | 'move' | 'merge' | 'split' | 'reorder' | 'duplicate' | 'remove';
+    /** Request id, or folder/collection id for container-level suggestions. */
     targetId: string;
     description: string;
+    /** Rename/duplicate target name, or the canonical request id for `merge`. */
     proposedValue?: string;
+    /** `move`: destination folder name/path (empty string = collection root). */
+    targetFolder?: string;
+    /** `reorder`: desired request-id order for the container identified by targetId. */
+    order?: string[];
 }
 
 /**
  * Analyze a collection and suggest structural improvements.
  * Returns suggestions (does not mutate the collection).
+ *
+ * Every emitted suggestion is actionable by {@link applyStructuralSuggestions}:
+ * duplicate names get a unique name, whitespace-only renames normalize the
+ * name, identical method+URL requests merge, empty folders are removed,
+ * root-level requests that share a URL segment are grouped into a folder, and
+ * folders whose requests are not name-ordered are reordered.
  */
 export function suggestStructuralImprovements(collection: Collection): StructuralSuggestion[] {
     const suggestions: StructuralSuggestion[] = [];
     const requests = collectAllRequests(collection.items);
+    const usedNames = new Set(requests.map((r) => r.name.trim().toLowerCase()));
+    const renamed = new Set<string>();
 
-    // 1. Detect duplicate names
-    const nameCounts = new Map<string, string[]>();
-    for (const r of requests) {
-        const lower = r.name.toLowerCase().trim();
-        if (!nameCounts.has(lower)) nameCounts.set(lower, []);
-        nameCounts.get(lower)!.push(r.id);
+    // 1. Duplicate names → give the later occurrences a unique name.
+    const byName = new Map<string, CollectionRequestItem[]>();
+    for (const request of requests) {
+        const key = request.name.trim().toLowerCase();
+        const group = byName.get(key) ?? [];
+        group.push(request);
+        byName.set(key, group);
     }
-    for (const [name, ids] of nameCounts) {
-        if (ids.length > 1) {
+    for (const [name, group] of byName) {
+        if (group.length < 2) continue;
+        for (const duplicate of group.slice(1)) {
+            const proposed = uniqueName(duplicate.name.trim() || name, usedNames);
             suggestions.push({
                 type: 'duplicate',
-                targetId: ids[1],
-                description: `Duplicate request name "${name}" found ${ids.length} times. Consider renaming or merging.`,
+                targetId: duplicate.id,
+                description: `Duplicate request name "${duplicate.name}" found ${group.length} times. Rename to "${proposed}".`,
+                proposedValue: proposed,
             });
+            renamed.add(duplicate.id);
         }
     }
 
-    // 2. Detect requests without descriptions
-    for (const r of requests) {
-        if (!r.description && !r.doc) {
+    // 2. Whitespace normalization (safe, semantics-preserving).
+    for (const request of requests) {
+        if (renamed.has(request.id)) continue;
+        const normalized = request.name.replace(/\s+/g, ' ').trim();
+        if (normalized && normalized !== request.name) {
             suggestions.push({
                 type: 'rename',
-                targetId: r.id,
-                description: `Request "${r.name}" has no description. Consider adding one for documentation.`,
+                targetId: request.id,
+                description: `Request name "${request.name}" has irregular whitespace. Normalize to "${normalized}".`,
+                proposedValue: normalized,
+            });
+            renamed.add(request.id);
+        }
+    }
+
+    // 3. Identical method+URL requests → merge into the first occurrence.
+    const byShape = new Map<string, CollectionRequestItem[]>();
+    for (const request of requests) {
+        const key = `${(request.method ?? 'GET').toUpperCase()}:${request.url ?? ''}`;
+        const group = byShape.get(key) ?? [];
+        group.push(request);
+        byShape.set(key, group);
+    }
+    for (const group of byShape.values()) {
+        if (group.length < 2) continue;
+        const canonical = group[0];
+        for (const duplicate of group.slice(1)) {
+            suggestions.push({
+                type: 'merge',
+                targetId: duplicate.id,
+                description: `Requests "${canonical.name}" and "${duplicate.name}" target the same endpoint. Merge into "${canonical.name}".`,
+                proposedValue: canonical.id,
             });
         }
     }
 
-    // 3. Detect inconsistent naming (mixed case styles)
-    const hasSpaces = requests.some((r) => r.name.includes(' '));
-    const hasCamelCase = requests.some((r) => /[a-z][A-Z]/.test(r.name));
-    const hasSnakeCase = requests.some((r) => r.name.includes('_'));
-    const styles = [hasSpaces, hasCamelCase, hasSnakeCase].filter(Boolean).length;
-    if (styles > 1) {
-        suggestions.push({
-            type: 'rename',
-            targetId: requests[0]?.id || '',
-            description: 'Mixed naming styles detected (spaces, camelCase, snake_case). Consider standardizing.',
-        });
-    }
-
-    // 4. Detect empty folders
-    const folders = collectFolders(collection.items);
-    for (const folder of folders) {
-        const items = (folder as any).items || [];
+    // 4. Empty folders → remove.
+    for (const folder of collectFolders(collection.items)) {
+        const items = folder.items ?? [];
         if (items.length === 0) {
             suggestions.push({
-                type: 'split',
-                targetId: (folder as any).id || '',
-                description: `Empty folder "${(folder as any).name || 'unnamed'}" detected. Consider removing or populating.`,
+                type: 'remove',
+                targetId: folder.id,
+                description: `Empty folder "${folder.name}" detected. Remove it.`,
+            });
+        }
+    }
+
+    // 5. Folder restructuring: group root-level requests by their first URL segment.
+    const rootRequests = collection.items.filter(
+        (item): item is CollectionRequestItem => item.type === 'request'
+    );
+    const existingFolders = new Set(
+        collection.items
+            .filter((item) => item.type === 'folder')
+            .map((item) => item.name.trim().toLowerCase())
+    );
+    const bySegment = new Map<string, CollectionRequestItem[]>();
+    for (const request of rootRequests) {
+        const segment = firstPathSegment(request.url);
+        if (!segment) continue;
+        const group = bySegment.get(segment) ?? [];
+        group.push(request);
+        bySegment.set(segment, group);
+    }
+    const moveTargets = new Set<string>();
+    for (const [segment, group] of bySegment) {
+        if (group.length < 3) continue;
+        const folderName = titleCaseSegment(segment);
+        if (!folderName || existingFolders.has(folderName.toLowerCase())) continue;
+        moveTargets.add(folderName.toLowerCase());
+        for (const request of group) {
+            suggestions.push({
+                type: 'move',
+                targetId: request.id,
+                description: `Group root-level "${request.name}" under a "${folderName}" folder (shares the /${segment} URL segment with ${group.length - 1} other request(s)).`,
+                targetFolder: folderName,
+            });
+        }
+    }
+
+    // 6. Request reordering inside folders whose requests are not name-ordered.
+    for (const folder of collectFolders(collection.items)) {
+        const items = folder.items ?? [];
+        if (moveTargets.has(folder.name.trim().toLowerCase())) continue;
+        const order = nameOrder(items);
+        if (order) {
+            suggestions.push({
+                type: 'reorder',
+                targetId: folder.id,
+                description: `Requests in folder "${folder.name}" are not name-ordered. Sort them alphabetically.`,
+                order,
+            });
+        }
+    }
+    if (moveTargets.size === 0) {
+        const order = nameOrder(collection.items);
+        if (order) {
+            suggestions.push({
+                type: 'reorder',
+                targetId: collection.id,
+                description: 'Root-level requests are not name-ordered. Sort them alphabetically.',
+                order,
             });
         }
     }
@@ -321,7 +410,8 @@ export function suggestStructuralImprovements(collection: Collection): Structura
 
 /**
  * Apply structural suggestions to a collection (mutates in place).
- * Currently supports: rename (updates name), and returns the modified collection.
+ * Supports rename, duplicate, merge, move, reorder, and remove. `split` has no
+ * deterministic operation and is reported as skipped.
  */
 export function applyStructuralSuggestions(
     collection: Collection,
@@ -329,21 +419,63 @@ export function applyStructuralSuggestions(
 ): { applied: number; skipped: number } {
     let applied = 0;
     let skipped = 0;
-    const requests = collectAllRequests(collection.items);
 
     for (const suggestion of suggestions) {
-        const req = requests.find((r) => r.id === suggestion.targetId);
-        if (!req) { skipped++; continue; }
-
         switch (suggestion.type) {
             case 'rename':
-                if (suggestion.proposedValue) {
-                    req.name = suggestion.proposedValue;
+            case 'duplicate': {
+                const request = findRequest(collection.items, suggestion.targetId);
+                if (request && suggestion.proposedValue) {
+                    request.name = suggestion.proposedValue;
                     applied++;
                 } else {
                     skipped++;
                 }
                 break;
+            }
+            case 'merge': {
+                const canonical = suggestion.proposedValue
+                    ? findRequest(collection.items, suggestion.proposedValue)
+                    : undefined;
+                if (canonical && removeItem(collection, suggestion.targetId)) {
+                    applied++;
+                } else {
+                    skipped++;
+                }
+                break;
+            }
+            case 'move': {
+                const request = findRequest(collection.items, suggestion.targetId);
+                if (!request || !suggestion.targetFolder) {
+                    skipped++;
+                    break;
+                }
+                const destination = ensureFolder(collection, suggestion.targetFolder);
+                if (!destination) {
+                    skipped++;
+                    break;
+                }
+                removeItem(collection, request.id);
+                destination.items = destination.items ?? [];
+                destination.items.push(request);
+                applied++;
+                break;
+            }
+            case 'reorder': {
+                const container = findContainer(collection, suggestion.targetId);
+                if (container && suggestion.order?.length) {
+                    reorderRequests(container, suggestion.order);
+                    applied++;
+                } else {
+                    skipped++;
+                }
+                break;
+            }
+            case 'remove': {
+                if (removeItem(collection, suggestion.targetId)) applied++;
+                else skipped++;
+                break;
+            }
             default:
                 skipped++;
                 break;
@@ -353,8 +485,148 @@ export function applyStructuralSuggestions(
     return { applied, skipped };
 }
 
-function collectFolders(items: CollectionItem[]): CollectionItem[] {
-    const folders: CollectionItem[] = [];
+// ─── Structural helpers ───────────────────────────────────────────────────────
+
+function uniqueName(base: string, used: Set<string>): string {
+    let candidate = `${base} (2)`;
+    let suffix = 3;
+    while (used.has(candidate.toLowerCase())) {
+        candidate = `${base} (${suffix++})`;
+    }
+    used.add(candidate.toLowerCase());
+    return candidate;
+}
+
+function firstPathSegment(url: string | undefined): string | undefined {
+    if (!url) return undefined;
+    try {
+        const pathname = new URL(url, 'http://localhost').pathname;
+        const segment = pathname.split('/').filter(Boolean)[0];
+        if (!segment) return undefined;
+        if (/^[:{]/.test(segment)) return undefined;
+        return decodeURIComponent(segment);
+    } catch {
+        return undefined;
+    }
+}
+
+function titleCaseSegment(segment: string): string {
+    return segment
+        .split(/[-_]/)
+        .filter(Boolean)
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' ');
+}
+
+/** Sorted request ids when the container has ≥3 requests and is not name-ordered. */
+function nameOrder(items: CollectionItem[]): string[] | undefined {
+    const requests = items.filter(
+        (item): item is CollectionRequestItem => item.type === 'request'
+    );
+    if (requests.length < 3) return undefined;
+    const sorted = [...requests].sort((a, b) => a.name.localeCompare(b.name));
+    if (sorted.every((request, index) => request.id === requests[index].id)) {
+        return undefined;
+    }
+    return sorted.map((request) => request.id);
+}
+
+function findRequest(
+    items: CollectionItem[],
+    id: string
+): CollectionRequestItem | undefined {
+    for (const item of items) {
+        if (item.type === 'request' && item.id === id) return item;
+        if (item.type === 'folder') {
+            const found = findRequest(item.items ?? [], id);
+            if (found) return found;
+        }
+    }
+    return undefined;
+}
+
+function findContainer(
+    collection: Collection,
+    id: string
+): CollectionItem[] | undefined {
+    if (id === collection.id) return collection.items;
+    const folder = findFolder(collection.items, id);
+    return folder?.items;
+}
+
+function findFolder(
+    items: CollectionItem[],
+    id: string
+): CollectionFolderItem | undefined {
+    for (const item of items) {
+        if (item.type !== 'folder') continue;
+        if (item.id === id) return item;
+        const found = findFolder(item.items ?? [], id);
+        if (found) return found;
+    }
+    return undefined;
+}
+
+function removeItem(collection: Collection, id: string): boolean {
+    return removeFromItems(collection.items, id);
+}
+
+function removeFromItems(items: CollectionItem[], id: string): boolean {
+    const index = items.findIndex((item) => item.id === id);
+    if (index >= 0) {
+        items.splice(index, 1);
+        return true;
+    }
+    for (const item of items) {
+        if (item.type === 'folder' && removeFromItems(item.items ?? [], id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function ensureFolder(collection: Collection, name: string): CollectionFolderItem | undefined {
+    const trimmed = name.replace(/\\/g, '/').split('/').filter(Boolean).pop();
+    if (!trimmed) return undefined;
+
+    let parentItems = collection.items;
+    const existing = parentItems.find(
+        (item): item is CollectionFolderItem =>
+            item.type === 'folder' && item.name.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existing) return existing;
+
+    const usedIds = new Set(collectFolders(collection.items).map((folder) => folder.id));
+    const baseId = `folder_${trimmed.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'group'}`;
+    let id = baseId;
+    let suffix = 2;
+    while (usedIds.has(id)) id = `${baseId}_${suffix++}`;
+
+    const folder: CollectionFolderItem = { type: 'folder', id, name: trimmed, items: [] };
+    parentItems.push(folder);
+    return folder;
+}
+
+function reorderRequests(items: CollectionItem[], order: string[]): void {
+    const byId = new Map<string, CollectionRequestItem>();
+    for (const item of items) {
+        if (item.type === 'request') byId.set(item.id, item);
+    }
+    const ordered = order
+        .map((id) => byId.get(id))
+        .filter((request): request is CollectionRequestItem => Boolean(request));
+    if (ordered.length === 0) return;
+
+    let cursor = 0;
+    for (let i = 0; i < items.length && cursor < ordered.length; i++) {
+        if (items[i].type === 'request') {
+            items[i] = ordered[cursor++];
+        }
+    }
+}
+
+function collectFolders(items: CollectionItem[]): CollectionFolderItem[] {
+    const folders: CollectionFolderItem[] = [];
     const walk = (list: CollectionItem[]) => {
         for (const item of list) {
             if (item.type === 'folder') {

@@ -98,8 +98,8 @@ Implement this interface for any LLM backend. The package ships no concrete prov
 
 | Package | Provider class |
 |---|---|
-| `http-forge` (VS Code extension) | `CopilotAiProvider` (wraps `vscode.lm`) |
-| `@http-forge/cli` | `OpenAiProvider`, `AnthropicProvider`, `createCliAiProvider()` |
+| `http-forge` (VS Code extension) | `CopilotAiProvider` (wraps `vscode.lm`) or `ByokAiProvider` via `createAiProvider` (OpenAI / Anthropic / custom endpoint) |
+| `@http-forge/cli` | `OpenAiProvider`, `AnthropicProvider`, `createEnvAiProvider()` |
 
 ### `enhanceCollection`
 
@@ -117,6 +117,23 @@ await enhanceCollection(
 ```
 
 Processes requests in batches of 10. Saves after each batch. Skips requests that already have a body and test script.
+
+### `suggestStructuralImprovements` / `applyStructuralSuggestions`
+
+Analyze a collection and apply structural cleanup suggestions in place.
+
+```typescript
+import {
+  suggestStructuralImprovements,
+  applyStructuralSuggestions,
+} from '@http-forge/core';
+
+const suggestions = suggestStructuralImprovements(collection);
+const { applied, skipped } = applyStructuralSuggestions(collection, suggestions);
+await collectionService.saveCollection(collection);
+```
+
+Suggestions cover duplicate-name renames, whitespace normalization, identical `method + URL` merges (`merge`), empty-folder removal (`remove`), URL-segment folder grouping (`move`, with `targetFolder`), and alphabetical request ordering (`reorder`, with `order: string[]`). `applyStructuralSuggestions` supports `rename`, `duplicate`, `merge`, `move`, `reorder`, and `remove`.
 
 ### `scanCollectionForEnvVarsWithAi`
 
@@ -170,11 +187,29 @@ const parsed = parseCurlCommand(
 | `buildRequestBusinessContext` | Per-request business context from structure, `doc.md`, description, and OpenAPI metadata |
 | `buildCollectionBusinessContext` | Collection-level context (structure, variables, auth, folder tree, methods) |
 | `gatherWorkspaceKnowledge` | Reads `.http-forge/knowledge/**/*.md`, `README.md`, and `AGENTS.md` from the workspace |
+| `gatherWorkspaceSkills` | Reads `.http-forge/skills/**/*.md` skill definitions for prompt injection |
+| `listWorkspaceSkills` / `readWorkspaceSkill` / `workspaceSkillsDir` | Shared skill discovery/lookup helpers (name/path, optional frontmatter; README skipped) |
 | `buildRunResultsContext` | Compact summaries of recent test runs |
 | `assembleBusinessContext` | Combines all sources (plus registered `ApiKnowledgeSource`s) into one prompt payload |
 | `registerKnowledgeSource` / `getRegisteredKnowledgeSources` / `clearRegisteredKnowledgeSources` | Pluggable knowledge-source registry (`collection`, `openapi`, `discovered-code`, `workspace-knowledge`, `run-results`) |
 
-The `.http-forge/knowledge/**/*.md` convention is documented in the AGENTS.md template that `FolderCollectionStore.ensureAgentsMd()` writes — drop Confluence exports, Jira summaries, and ADRs there. These builders feed the MCP AI tools, the MCP prompts (`analyze-test-failure`, `suggest-assertions`, `review-collection`), the env suggester, and the collection enhancer.
+The `.http-forge/knowledge/**/*.md` and `.http-forge/skills/**/*.md` conventions are documented in the AGENTS.md template that `FolderCollectionStore.ensureAgentsMd()` writes — drop Confluence exports, Jira summaries, and ADRs in knowledge and reusable workflow skills in skills. `workspaceKnowledgeSource` appends both knowledge and skills (README files excluded). These builders feed the MCP AI tools, the MCP prompts (`analyze-test-failure`, `suggest-assertions`, `review-collection`), the env suggester, and the collection enhancer.
+
+### Mock Server, Coverage & Response Assertions
+
+Platform-independent utilities for local mocks, coverage reporting, and HAR-derived tests:
+
+| Export | Purpose |
+|---|---|
+| `buildMockRoutesFromCollection` | Derive mock routes from a collection's requests (JSON bodies become example responses; `{{base_url}}` prefixes and query strings are stripped) |
+| `generateMockResponses` / `generateMockRoutesFromIntent` / `generateMockRoutesFromSpec` | Ask an `IAiProvider` for realistic mock bodies/routes; deterministic fallback when output is missing or invalid |
+| `createMockServer` | Start a local HTTP mock server (`port` 0 picks a free port) with method/path matching (`:param`/`{param}`), CORS preflight, and 404 JSON |
+| `computeCoverage` | Per-request coverage from collections + suites (matches suite node references by collection/request id, with method+name fallback) |
+| `buildCoverageTrend` | Coverage percent series over stored run manifests (oldest → newest, skips in-progress/unreadable runs) |
+| `renderCoverageReportHtml` | Self-contained coverage dashboard HTML (summary, progress, trends, heatmap, endpoint table, Export HTML button, nonce-aware CSP) |
+| `generateAssertionsFromResponse` | Deterministic `pm.test()` status/content-type/JSON-shape assertions from one observed response sample |
+
+`parseHar(har, { generateAssertions: true })` uses `generateAssertionsFromResponse` to attach a post-response script to each request derived from the captured response.
 
 ### API Discovery, Workflow, Drift & Architect (programmatic API)
 
@@ -1214,6 +1249,10 @@ MIT © Henry Huang
 - [Issues](https://github.com/hsl1230/http-forge/issues)
 
 ## 📝 Changelog
+
+### Unreleased
+
+- ✅ **AI feature parity** — workspace skills injected into the shared knowledge context (`ai/skills.ts`, `gatherWorkspaceSkills`); structural suggestions fully applicable (`move`/`merge`/`reorder`/`duplicate`/`remove`); shared mock server module (`infrastructure/mock/`); coverage report/trends/HTML export (`analysis/coverage-report.ts`); deterministic response assertions from HAR captures (`analysis/response-assertions.ts`, `parseHar({ generateAssertions })`)
 
 ### 0.6.x (API Discovery, Workflow, Drift, Architect)
 
