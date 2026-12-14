@@ -13,6 +13,7 @@
 import type { ResolutionInfo } from './ref-resolver';
 import type { ConsoleOutputCallback } from '../infrastructure/execution/collection-request-executor-interfaces';
 import type { ICookieJar } from '../infrastructure/script/interfaces';
+import type { IConsoleService } from '../types/console-service';
 import type { RequestBody, RequestScripts, RequestSettings } from '../types/types';
 import type { ISuiteRunObserver } from './suite-run-observer';
 import type { ServiceContainer } from '../di/service-container';
@@ -233,6 +234,13 @@ export interface RunCollectionOptions {
 
   /** Abort the run (Stop button / caller cancellation). */
   abortSignal?: AbortSignal;
+
+  /**
+   * Host console channel for run-time diagnostics (ModuleLoader, …). CLI hosts
+   * that render an HTTP Forge console pass theirs so diagnostics stay off the
+   * terminal, matching VS Code's output channel.
+   */
+  consoleService?: IConsoleService;
 }
 
 /**
@@ -292,6 +300,9 @@ export interface RunSuiteOptions {
 
   /** Guard for loop nodes (default: 100, clamped to 1–10,000). */
   maxNodeLoopIterations?: number;
+
+  /** Host console channel for run-time diagnostics (see RunCollectionOptions). */
+  consoleService?: IConsoleService;
 }
 
 export interface RunSuitesOptions extends Omit<RunSuiteOptions, 'suiteId'> {

@@ -46,7 +46,8 @@ import {
   toStringRecord,
   tryParseJson,
 } from './execution-helpers';
-import { createNodeContainer } from './node-bootstrap';
+import { createNodeContainer, createNodeContainerWithOptions } from './node-bootstrap';
+import type { IConsoleService } from '../types/console-service';
 import type { ResolutionInfo } from './ref-resolver';
 import {
   resolveCollectionRef,
@@ -61,6 +62,14 @@ import type {
   RunSuitesOptions
 } from './runtime-contracts';
 import { SuiteExecutor } from './suite-executor';
+
+
+/** Container for a run; hosts that render a console channel inject it. */
+function createRunContainer(options: { workspaceFolder: string; consoleService?: IConsoleService }) {
+  return options.consoleService
+    ? createNodeContainerWithOptions(options.workspaceFolder, { consoleService: options.consoleService })
+    : createNodeContainer(options.workspaceFolder);
+}
 
 /**
  * Resolve the target collection from run options, accepting either an exact
@@ -297,7 +306,7 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
  * Returns typed result; never calls process.exit.
  */
 export async function runCollection(options: RunCollectionOptions): Promise<unknown> {
-  const container = createNodeContainer(options.workspaceFolder);
+  const container = createRunContainer(options);
 
   try {
     container.scriptExecutor?.beginRun?.();
@@ -392,7 +401,7 @@ export async function runFolder(
  * Returns typed result; never calls process.exit.
  */
 export async function runSuites(options: RunSuitesOptions): Promise<unknown> {
-  const container = createNodeContainer(options.workspaceFolder);
+  const container = createRunContainer(options);
 
   try {
     container.scriptExecutor?.beginRun?.();
@@ -462,7 +471,7 @@ export async function runSuites(options: RunSuitesOptions): Promise<unknown> {
  * Returns typed result; never calls process.exit.
  */
 export async function runSuite(options: RunSuiteOptions): Promise<unknown> {
-  const container = createNodeContainer(options.workspaceFolder);
+  const container = createRunContainer(options);
 
   try {
     container.scriptExecutor?.beginRun?.();

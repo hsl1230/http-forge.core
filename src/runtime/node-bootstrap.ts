@@ -8,6 +8,7 @@
 import * as path from 'path';
 import { registerCoreServices } from '../di/core-bootstrap';
 import { getProjectStatePath } from '../infrastructure/config/project-state';
+import type { IConsoleService } from '../types/console-service';
 import type { PlatformAdapters } from '../di/platform-adapters';
 import { ServiceContainer } from '../di/service-container';
 import { NodeFileWatcherFactory, NodeKeyValueStore, NodeNotificationService } from './node-adapters';
@@ -24,6 +25,13 @@ export interface NodeBootstrapOptions {
    * If relative, it is resolved against the workspace folder.
    */
   globalStorePath?: string;
+
+  /**
+   * Optional console service for host-rendered diagnostics (e.g. the CLI
+   * viewer's HTTP Forge console). When omitted, ModuleLoader diagnostics fall
+   * back to stderr so machine-readable stdout stays clean.
+   */
+  consoleService?: IConsoleService;
 }
 
 /**
@@ -59,6 +67,7 @@ export function bootstrapNodeRuntime(options: NodeBootstrapOptions): ServiceCont
     projectStore: new NodeKeyValueStore(getProjectStatePath(workspaceFolder)),
     // Omit secretStore and browserService for now (no OAuth2 in CLI/direct mode)
     applicationInfo: appInfo || { name: 'http-forge-cli', version: '0.1.0' },
+    consoleService: options.consoleService,
     // CLI runs are stateless — script-written overrides stay in-memory only
     persistOverrides: false,
   };

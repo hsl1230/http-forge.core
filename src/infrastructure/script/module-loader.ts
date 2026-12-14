@@ -231,7 +231,8 @@ export class ModuleLoader {
             outputChannel: options.outputChannel || {
                 appendLine: (message: string) => {
                     // stderr keeps CLI stdout machine-readable (--output json).
-                    console.error(`[ModuleLoader] ${message}`);
+                    // Callers already prefix the message with `[ModuleLoader]`.
+                    console.error(message);
                 }
             }
         };
@@ -607,12 +608,10 @@ export class ModuleLoader {
 
     private logError(message: string): void {
         const ch = this.options.outputChannel;
-        if (ch) {
-            const msg = `[ModuleLoader ERROR] ${message}`;
-            if (typeof ch.error === 'function') ch.error(msg);
-            else if (typeof ch.appendLine === 'function') ch.appendLine(msg);
-        }
-        console.error(`[ModuleLoader ERROR] ${message}`);
+        const msg = `[ModuleLoader ERROR] ${message}`;
+        if (typeof ch?.error === 'function') ch.error(msg);
+        else if (typeof ch?.appendLine === 'function') ch.appendLine(msg);
+        else console.error(msg);
     }
 }
 

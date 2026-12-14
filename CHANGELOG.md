@@ -9,7 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `RunSuiteOptions` / `RunSuitesOptions` / `RunCollectionOptions` accept an injected `consoleService`, so hosts that render a console channel (the CLI viewer) receive run-time diagnostics — ModuleLoader module loads/cache hits, file-watcher reloads — instead of them landing on the terminal. `createNodeContainerWithOptions` is exported for the same purpose.
 - Project-local state file (`.http-forge/.cache/state.json`) holding the selected environment, shared by every client (VS Code, CLI, MCP). Selecting an environment in one client makes the others start in the same environment, so the same suite/composite run targets the same backends. The VS Code workspace selection is mirrored into the file on first activation (migration) and remains the fallback when the file is absent; `--env` / `HTTP_FORGE_ENV` still win.
+
+### Fixed
+
+- ModuleLoader diagnostics no longer write a duplicated `[ModuleLoader]` prefix or double-print on stderr when a host console channel is provided; they flow once through the injected console service (VS Code output channel, CLI viewer console).
 
 ## 1.2.1 - 2026-12-12
 

@@ -80,7 +80,8 @@ export type {
 // Runtime - Node.js Bootstrap and Adapters
 // ============================================================
 export {
-    createNodeContainer
+    createNodeContainer,
+    createNodeContainerWithOptions
 } from './runtime/node-bootstrap';
 export { NodeKeyValueStore } from './runtime/node-adapters';
 
