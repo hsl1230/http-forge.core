@@ -14,7 +14,7 @@ import type { ResolutionInfo } from './ref-resolver';
 import type { ConsoleOutputCallback } from '../infrastructure/execution/collection-request-executor-interfaces';
 import type { ICookieJar } from '../infrastructure/script/interfaces';
 import type { IConsoleService } from '../types/console-service';
-import type { RequestBody, RequestScripts, RequestSettings } from '../types/types';
+import type { RequestBody, RequestScripts, RequestSettings, RequestType, WebSocketRequestConfig } from '../types/types';
 import type { ISuiteRunObserver } from './suite-run-observer';
 import type { ServiceContainer } from '../di/service-container';
 
@@ -122,6 +122,12 @@ export interface RunRequestOptions {
 
   /** Override the HTTP method (e.g. POST). */
   method?: string;
+
+  /** Override the transport for this run (HTTP vs WebSocket). */
+  requestType?: RequestType;
+
+  /** Replace the WebSocket configuration for this run. */
+  websocket?: WebSocketRequestConfig;
 
   /** Override the request URL. */
   url?: string;

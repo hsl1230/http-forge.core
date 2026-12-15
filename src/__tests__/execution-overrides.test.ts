@@ -52,4 +52,30 @@ describe('applyOverrides', () => {
     expect(result).toEqual(base);
     expect(result).not.toBe(base);
   });
+
+  it('applies a WebSocket transport override without touching the stored request', () => {
+    const result = applyOverrides(base, {
+      requestType: 'websocket',
+      websocket: {
+        protocol: 'websocket',
+        messages: [{ id: 'hello', type: 'text', format: 'text', data: 'hello', enabled: true }],
+        settings: { responseTimeout: 50 },
+      },
+    });
+
+    expect(result.requestType).toBe('websocket');
+    expect(result.websocket).toEqual({
+      protocol: 'websocket',
+      messages: [{ id: 'hello', type: 'text', format: 'text', data: 'hello', enabled: true }],
+      settings: { responseTimeout: 50 },
+    });
+    expect(base.requestType).toBeUndefined();
+    expect(base.websocket).toBeUndefined();
+  });
+
+  it('ignores unknown request-type overrides', () => {
+    const result = applyOverrides(base, { requestType: 'grpc', websocket: [] });
+    expect(result.requestType).toBeUndefined();
+    expect(result.websocket).toBeUndefined();
+  });
 });

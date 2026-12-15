@@ -5,6 +5,12 @@ All notable changes to @http-forge/core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.2.3 - 2026-12-15
+
+### Added
+
+- `RunRequestOptions` accepts optional `requestType` and `websocket` overrides; `runRequest` applies them (via `applyOverrides`) before execution, so hosts can run unsaved WebSocket editor state against a persisted request without rewriting it on disk.
+
 ## 1.2.2 - 2026-12-14
 
 ### Added

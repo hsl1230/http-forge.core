@@ -182,6 +182,8 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
       body: options.body,
       variables: options.variables,
       method: options.method,
+      requestType: options.requestType,
+      websocket: options.websocket,
       url: options.url,
       scripts: options.scripts,
       settings: options.settings

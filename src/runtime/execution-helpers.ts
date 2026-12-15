@@ -183,6 +183,12 @@ export function applyOverrides(base: ExecutionRequest, args: Record<string, unkn
   if (typeof args.method === 'string' && args.method.trim()) {
     overridden.method = args.method.trim().toUpperCase();
   }
+  if (args.requestType === 'http' || args.requestType === 'websocket') {
+    overridden.requestType = args.requestType;
+  }
+  if (args.websocket && typeof args.websocket === 'object' && !Array.isArray(args.websocket)) {
+    overridden.websocket = args.websocket as ExecutionRequest['websocket'];
+  }
   if (typeof args.url === 'string' && args.url.trim()) {
     overridden.url = args.url.trim();
   }
