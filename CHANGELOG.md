@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RunRequestOptions` accepts optional `requestType` and `websocket` overrides; `runRequest` applies them (via `applyOverrides`) before execution, so hosts can run unsaved WebSocket editor state against a persisted request without rewriting it on disk.
 - HAR capture matching and import: `parseHar` now preserves observed response status text, headers, cookies, and Playwright `_resourceType`; `isApiHarEntry` classifies API (`xhr`/`fetch`) vs static resources; `buildHarCollection` builds host-grouped or flat collections; and `importHarCaptures` matches captured requests against existing defined requests (method, host/path templates including `:param` / `{{var}}` segments and parameter enum/pattern constraints). Matched captures are recorded as request history under the host-matching environment (creating a new environment with `baseUrl` when none matches), while unmatched captures are returned for creation in a new collection.
 
+### Changed
+
+- Production bundle budget raised from 866 KB to 874 KB to cover the HAR capture matching/import additions.
+
 ## 1.2.2 - 2026-12-14
 
 ### Added
