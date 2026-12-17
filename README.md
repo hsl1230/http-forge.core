@@ -255,6 +255,9 @@ Platform-independent helpers exported for the CLI, extension, and MCP:
   - `applyStructuralSuggestions` applies `rename`, `duplicate`, `merge`, `move`, `reorder`, and `remove` in place.
 - **Response assertions from captures** (`src/infrastructure/analysis/response-assertions.ts`)
   - `generateAssertionsFromResponse({ status, contentType, body })` produces deterministic `pm.test()` status/content-type/JSON-shape assertions; `parseHar(har, { generateAssertions: true })` attaches them as per-request post-response scripts.
+- **HAR capture matching and import** (`src/infrastructure/parsers/har-parser.ts`, `har-importer.ts`)
+  - `parseHar` extracts request details plus observed response status/text/time, headers, cookies, body, and Playwright resource type. `isApiHarEntry` classifies API (`xhr`/`fetch`) vs static resources, and `buildHarCollection` builds either host-grouped or flat collections.
+  - `importHarCaptures(services, requests, options)` matches captures to existing collection requests by method, host template, path template (`:param`/`{{var}}` segments, optional segments), and parameter enum/pattern constraints; matched captures are recorded as request history under the host-matching environment (creating one with `baseUrl` when none matches), while unmatched captures are returned as a new collection.
 
 ## 🔀 Suite Flow Nodes
 

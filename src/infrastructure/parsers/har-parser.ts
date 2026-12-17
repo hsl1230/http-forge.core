@@ -24,12 +24,20 @@ export interface ParsedHarRequest {
   body: RequestBody | null;
   /** Observed response status from the HAR entry (if any). */
   responseStatus?: number;
+  /** Observed response status text from the HAR entry (if any). */
+  responseStatusText?: string;
   /** Observed response time in ms (if any). */
   responseTimeMs?: number;
   /** HAR content type of the response body (if any). */
   responseContentType?: string;
   /** Observed response body text from the HAR entry (if any). */
   responseBody?: string;
+  /** Observed response headers from the HAR entry. */
+  responseHeaders?: Array<{ key: string; value: string; enabled: boolean }>;
+  /** Observed response cookies from the HAR entry. */
+  responseCookies?: Array<{ key: string; value: string; enabled: boolean }>;
+  /** Playwright resource type (`_resourceType`), when present. */
+  resourceType?: string;
 }
 
 export interface HarImportOptions {
@@ -50,6 +58,37 @@ export interface HarImportOptions {
 export interface HarJsonBody {
   parsed: unknown;
   text: string;
+}
+
+const API_RESOURCE_TYPES = new Set(['xhr', 'fetch', 'eventsource', 'websocket']);
+
+/**
+ * Decide whether a raw HAR entry represents an API request rather than a
+ * static/page resource. Playwright records `_resourceType`; for other HAR
+ * producers fall back to excluding obviously static MIME types.
+ */
+export function isApiHarEntry(entry: any): boolean {
+  const resourceType = typeof entry?._resourceType === 'string'
+    ? entry._resourceType.toLowerCase()
+    : '';
+  if (resourceType) {
+    return API_RESOURCE_TYPES.has(resourceType);
+  }
+
+  const mimeType = String(entry?.response?.content?.mimeType ?? '').toLowerCase();
+  if (!mimeType) return true;
+  if (
+    mimeType.startsWith('image/') ||
+    mimeType.startsWith('font/') ||
+    mimeType.startsWith('audio/') ||
+    mimeType.startsWith('video/') ||
+    mimeType.includes('javascript') ||
+    mimeType.includes('text/css') ||
+    mimeType.includes('text/html')
+  ) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -90,7 +129,7 @@ export function parseHar(
     requests.push(convertEntry(entry));
   }
 
-  const collection = buildCollection(
+  const collection = buildHarCollection(
     requests,
     options.collectionName ?? 'Imported from HAR',
     options.generateAssertions === true
@@ -126,6 +165,13 @@ function convertEntry(entry: any): ParsedHarRequest {
 
   const body = convertPostData(request.postData, headers);
 
+  const responseHeaders = (entry.response?.headers ?? [])
+    .filter((h: any) => typeof h.name === 'string')
+    .map((h: any) => ({ key: h.name, value: String(h.value), enabled: true }));
+  const responseCookies = (entry.response?.cookies ?? [])
+    .filter((c: any) => typeof c.name === 'string')
+    .map((c: any) => ({ key: c.name, value: String(c.value), enabled: true }));
+
   return {
     name,
     method,
@@ -135,12 +181,16 @@ function convertEntry(entry: any): ParsedHarRequest {
     cookies,
     body,
     responseStatus: entry.response?.status,
+    responseStatusText: entry.response?.statusText,
     responseTimeMs: typeof entry.time === 'number' ? entry.time : undefined,
     responseContentType: entry.response?.content?.mimeType,
     responseBody:
       typeof entry.response?.content?.text === 'string'
         ? entry.response.content.text
         : undefined,
+    responseHeaders,
+    responseCookies,
+    resourceType: typeof entry._resourceType === 'string' ? entry._resourceType : undefined,
   };
 }
 
@@ -211,15 +261,25 @@ function deriveName(method: string, url: string): string {
 
 // ─── Collection building ─────────────────────────────────────────────────────
 
-function buildCollection(
+/**
+ * Build a unified collection from parsed HAR requests. Grouping by hostname
+ * mirrors `parseHar`; `groupByHost: false` emits a flat request list.
+ */
+export function buildHarCollection(
   requests: ParsedHarRequest[],
   collectionName: string,
-  generateAssertions = false
+  generateAssertions = false,
+  groupByHost = true
 ): UnifiedCollection {
   const folders = new Map<string, UnifiedFolder>();
 
   const items: (UnifiedFolder | UnifiedRequest)[] = [];
   for (const req of requests) {
+    if (!groupByHost) {
+      items.push(toUnifiedRequest(req, generateAssertions));
+      continue;
+    }
+
     let hostname = 'unknown-host';
     try {
       hostname = new URL(req.url).hostname;
