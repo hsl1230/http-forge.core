@@ -10,6 +10,7 @@ import { GenericToolName } from '../mcp-tool-schemas';
 import { aiHandlers } from './ai';
 import { collectionHandlers } from './collection';
 import { documentationHandlers } from './documentation';
+import { runDiagnosisHandlers } from './run-diagnosis';
 import { discoveryHandlers } from './discovery';
 import { environmentHandlers } from './environment';
 import { environmentManagementHandlers } from './environment-management';
@@ -27,6 +28,7 @@ const ALL_HANDLERS: McpToolHandler[] = [
   ...inspectionHandlers,
   ...environmentHandlers,
   ...runStatusHandlers,
+  ...runDiagnosisHandlers,
   ...executionHandlers,
   ...collectionHandlers,
   ...requestHandlers,

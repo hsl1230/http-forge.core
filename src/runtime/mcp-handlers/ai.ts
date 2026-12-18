@@ -1104,20 +1104,26 @@ export const aiHandlers: McpToolHandler[] = [
       const req = hydrateRequest(services, col.id, resolveRequestByLabel(args.request, col));
       const currentScript = services.collection.getRequestScript(col.id, req.id, 'post-response') ?? '';
 
-      // Try to get last response from runStore if runId provided
+      // Prefer detailed results when available and fall back to the bounded
+      // failure summaries retained by the async run store.
       let lastResponse: Record<string, unknown> | undefined;
       const runIdArg = typeof args.runId === 'string' ? args.runId.trim() : undefined;
       if (runIdArg) {
         try {
           const rec = runStore.require(runIdArg);
-          const result = (rec.allResults as Array<Record<string, unknown>>).find(
-            (r) => typeof r.name === 'string' && r.name.toLowerCase() === req.name.toLowerCase()
+          const runResults = [
+            ...(rec.allResults as Array<Record<string, unknown>>),
+            ...(rec.failedRequests as Array<Record<string, unknown>>),
+          ];
+          const result = runResults.find((r) =>
+            r.requestId === req.id
+            || (typeof r.name === 'string' && r.name.toLowerCase() === req.name.toLowerCase()),
           );
           if (result) {
             lastResponse = {
               status: result.status,
-              responseBody: result.responseBody,
-              responseHeaders: result.responseHeaders,
+              responseBody: result.responseBody ?? result.body,
+              responseHeaders: result.responseHeaders ?? result.headers,
               failedTests: result.failedTests,
             };
           }
@@ -1133,8 +1139,9 @@ export const aiHandlers: McpToolHandler[] = [
         .filter(Boolean)
         .join('\n\n') || undefined;
 
-      // Optional validated draft: the caller still applies it explicitly with
-      // set_request_script, so heal_assertions remains read-only.
+      // Optional validated draft: this handler remains read-only. The caller
+      // must present the diff and wait for explicit user approval before using
+      // set_request_script.
       let repairDraft: Record<string, unknown> | undefined;
       if (args.draft === true) {
         if (!services.aiProvider) {
@@ -1155,6 +1162,12 @@ export const aiHandlers: McpToolHandler[] = [
                   }];
                 })
               : [];
+            const responseBody = lastResponse?.responseBody;
+            const responseBodyText = typeof responseBody === 'string'
+              ? responseBody
+              : responseBody === undefined || responseBody === null
+                ? undefined
+                : JSON.stringify(responseBody);
             const proposal = await proposeAssertionRepair(services.aiProvider, {
               currentScript,
               request: { name: req.name, method: req.method, url: req.url ?? '' },
@@ -1162,7 +1175,7 @@ export const aiHandlers: McpToolHandler[] = [
                 ? {
                     status: typeof lastResponse.status === 'number' ? lastResponse.status : undefined,
                     headers,
-                    body: typeof lastResponse.responseBody === 'string' ? lastResponse.responseBody : undefined,
+                    body: responseBodyText,
                   }
                 : undefined,
               failedAssertions: failedTests,
@@ -1192,9 +1205,9 @@ export const aiHandlers: McpToolHandler[] = [
             `Request: ${req.method} ${req.url ?? ''}`,
             'The current test script may have stale or incorrect assertions (e.g. wrong status code, missing/renamed fields).',
             'Compare task.currentScript against task.lastResponse (if available).',
-            'Rewrite the complete post-response script so all assertions match the observed response while keeping valid checks.',
-            'Call set_request_script (phase: "post-response") with the updated script immediately.',
-            'Do NOT ask for confirmation.',
+            'If a validated repairDraft is available, show the user the proposed script diff and explain the evidence.',
+            'Wait for explicit user approval before calling set_request_script (phase: "post-response").',
+            'Do not modify the collection or call a write tool before approval.',
           ],
           collection: col.name,
           request: req.name,
@@ -1207,7 +1220,7 @@ export const aiHandlers: McpToolHandler[] = [
           note: lastResponse
             ? 'Last response data available — use it to align assertions with actual behavior.'
             : 'No run data available — run the request first with run_request, then call heal_assertions again with the runId.',
-          expectedCallAfterThis: 'set_request_script',
+          expectedCallAfterThis: repairDraft ? 'present_diff_and_wait_for_user_approval' : undefined,
         },
       };
     },

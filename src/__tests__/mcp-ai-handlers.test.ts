@@ -127,11 +127,15 @@ describe('MCP AI handlers — explain_failure', () => {
 
 describe('MCP AI handlers — heal_assertions', () => {
     it('includes a validated repair draft when draft=true and a provider is configured', async () => {
+        let prompt = '';
         const provider: IAiProvider = {
-            complete: async () => JSON.stringify({
-                script: `pm.test('status is 200', () => { pm.response.to.have.status(200); });`,
-                rationale: 'observed 200',
-            }),
+            complete: async (request) => {
+                prompt = request;
+                return JSON.stringify({
+                    script: `pm.test('status is 200', () => { pm.response.to.have.status(200); });`,
+                    rationale: 'observed 200',
+                });
+            },
         };
         const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.healAssertions)!;
         const ctx = makeContext(GENERIC_TOOL_NAMES.healAssertions, {
@@ -139,13 +143,30 @@ describe('MCP AI handlers — heal_assertions', () => {
             request: 'Get User',
             draft: true,
         }, provider);
+        const run = ctx.runStore.create('Demo Suite', 1);
+        run.status = 'completed';
+        run.failedRequests = [{
+            requestId: 'r1',
+            name: 'Get User',
+            status: 200,
+            body: { id: 7, name: 'Ada' },
+            failedTests: [{ name: 'old status assertion' }],
+        }];
+        ctx.args.runId = run.id;
 
         const result = await handler.handle(ctx) as {
-            task: { repairDraft?: { valid?: boolean; script?: string; warnings?: string[] } };
+            task: {
+                repairDraft?: { valid?: boolean; script?: string; warnings?: string[] };
+                instructions: string[];
+            };
         };
         expect(result.task.repairDraft?.valid).toBe(true);
         expect(result.task.repairDraft?.script).toContain('status is 200');
         expect(result.task.repairDraft?.warnings?.join(' ')).toContain('observed 200');
+        expect(prompt).toContain('Observed response: 200');
+        expect(prompt).toContain('{"id":7,"name":"Ada"}');
+        expect(result.task.instructions.join(' ')).toContain('explicit user approval');
+        expect(result.task.instructions.join(' ')).not.toContain('immediately');
     });
 
     it('does not call the provider unless draft=true', async () => {

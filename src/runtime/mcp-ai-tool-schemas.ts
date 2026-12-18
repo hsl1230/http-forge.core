@@ -18,6 +18,21 @@ export function buildAiTools(
   return [
     // ── AI-native tools ──────────────────────────────────────────────────────
     {
+      name: `${prefix}${GENERIC_TOOL_NAMES.diagnoseRun}`,
+      description:
+        'Classify failures from a completed async run using deterministic signals. ' +
+        'Returns the shared MCP result envelope with bounded failure categories, confidence, stable evidence IDs, body-shape excerpts, and suggested next actions; raw request and response body values are omitted. ' +
+        'Call with a runId returned by an async run_* tool.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          runId: { type: 'string', description: 'Run ID returned by an async run_* call.' },
+        },
+        required: ['runId'],
+      },
+      annotations: { readOnlyHint: true },
+    },
+    {
       name: `${prefix}${GENERIC_TOOL_NAMES.scaffoldCollectionFromOpenApi}`,
       description:
         'Import an OpenAPI 3.0 spec (JSON or YAML) and scaffold a complete HTTP Forge collection from it. ' +
@@ -455,14 +470,9 @@ export function buildAiTools(
     {
       name: `${prefix}${GENERIC_TOOL_NAMES.healAssertions}`,
       description:
-        'AGENTIC TOOL — Rewrite a request\'s test script to match the actual observed response from the last run.\n\n' +
-        'This tool returns the current test script AND the last observed response. You MUST:\n' +
-        '  1. Compare the current assertions against task.lastResponse (status, body shape, headers).\n' +
-        '  2. Identify which assertions are stale or incorrect.\n' +
-        '  3. Rewrite the complete post-response script to match observed reality while keeping valid assertions.\n' +
-        '  4. Call set_request_script (phase: "post-response") with the new script immediately.\n' +
-        '  5. Do NOT ask for confirmation.\n\n' +
-        'Use this after an API change causes test failures: run the request, then call heal_assertions.',
+        'Read-only assertion repair assistant. Returns the current test script, available run evidence, and optionally a validated draft; it never changes the collection. ' +
+        'Show the proposed script diff and evidence to the user, then wait for explicit user approval before calling set_request_script. ' +
+        'Use after an API change causes test failures: run the request, then call heal_assertions.',
       inputSchema: {
         type: 'object',
         properties: {

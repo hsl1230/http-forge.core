@@ -214,6 +214,21 @@ export { proposeAssertionRepair } from './infrastructure/ai/assertion-repair';
 export type { AssertionRepairOptions, AssertionRepairRequest } from './infrastructure/ai/assertion-repair';
 export { enhanceCollection, suggestStructuralImprovements, applyStructuralSuggestions } from './infrastructure/analysis/collection-enhancer';
 export type { EnhanceCollectionOptions, EnhanceCollectionService, EnhanceProgressCallback, StructuralSuggestion } from './infrastructure/analysis/collection-enhancer';
+export { classifyRequestFailure, classifyRunFailures } from './infrastructure/analysis/run-diagnostics';
+export type {
+    RunDiagnosticAssertion,
+    RunDiagnosticResult,
+    RunFailureCategory,
+    RunFailureClassification,
+    RunFailureConfidence,
+    RunFailureEvidenceReference,
+} from './infrastructure/analysis/run-diagnostics';
+export { buildRunFailureEvidence, buildRunFailureEvidencePage } from './infrastructure/analysis/run-evidence';
+export type {
+    RunBodyShapeExcerpt,
+    RunFailureEvidence,
+    RunFailureEvidenceInput,
+} from './infrastructure/analysis/run-evidence';
 export {
     buildCoverageTrend,
     computeCoverage,
