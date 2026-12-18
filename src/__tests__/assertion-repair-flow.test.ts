@@ -55,6 +55,7 @@ function createWorld(method = 'GET', hostApproval = true) {
     },
     testSuite: {} as McpDispatchServices['testSuite'],
     environmentConfig: {} as McpDispatchServices['environmentConfig'],
+    resultStorage: {} as McpDispatchServices['resultStorage'],
   };
   const context = (args: Record<string, unknown>): McpToolContext => ({
     tool: GENERIC_TOOL_NAMES.applyAssertionRepair,

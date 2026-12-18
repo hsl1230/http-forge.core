@@ -51,6 +51,7 @@ function makeServices(aiProvider?: IAiProvider): McpDispatchServices {
         } as unknown as McpDispatchServices['collection'],
         testSuite: {} as McpDispatchServices['testSuite'],
         environmentConfig: {} as McpDispatchServices['environmentConfig'],
+        resultStorage: {} as McpDispatchServices['resultStorage'],
         workspaceFolder: undefined,
         aiProvider,
     };

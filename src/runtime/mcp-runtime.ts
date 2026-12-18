@@ -11,6 +11,7 @@ import * as fs from 'fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'http';
 import * as path from 'path';
 import { ConfigService } from '../infrastructure/config/config-service';
+import { ResultStorageService } from '../infrastructure/test-suite/result-storage-service';
 import { createEnvAiProvider } from '../infrastructure/ai/http-providers';
 import { runCollection, runRequest, runSuite } from './direct-execution';
 import { decodeFolderPath, flattenRequests } from './mcp-collection-utils';
@@ -22,6 +23,7 @@ import {
 import { buildPromptResult, MCP_PROMPTS } from './mcp-prompts';
 import { McpRunStore } from './mcp-run-store';
 import { FileAssertionRepairAuditLog } from './mcp-audit-log';
+import { getMcpErrorCode } from './mcp-errors';
 import {
   filterMcpToolsForProtocol,
   hasStructuredMcpOutputSchema,
@@ -70,7 +72,7 @@ interface JsonRpcResponse {
   jsonrpc: '2.0';
   id: string | number | null;
   result?: unknown;
-  error?: { code: number; message: string };
+  error?: { code: number; message: string; data?: { code: string } };
 }
 
 async function withMcpExecutionDefaults<T>(work: () => Promise<T>): Promise<T> {
@@ -175,11 +177,17 @@ function rewriteReportUris(text: string, host: string, port: number): string {
   );
 }
 
-function sendRpcError(res: ServerResponse, id: string | number | null, code: number, message: string): void {
+function sendRpcError(
+  res: ServerResponse,
+  id: string | number | null,
+  code: number,
+  message: string,
+  data?: { code: string },
+): void {
   const response: JsonRpcResponse = {
     jsonrpc: '2.0',
     id,
-    error: { code, message }
+    error: { code, message, ...(data ? { data } : {}) }
   };
   sendJson(res, 200, response);
 }
@@ -203,15 +211,9 @@ async function dispatchRpc(
         serverInfo: { name: 'http-forge', version: '1.0.0' },
         instructions:
           'You are assisting with HTTP API testing via HTTP Forge. ' +
-          'When a run_suite, run_collection, or run_folder call completes with failures ' +
-          '(summary.failed > 0 or allPassed === false), automatically analyze the ' +
-          '\'failedRequests\' in the response and provide: (1) root cause for each failure, ' +
-          '(2) specific fix recommendations, (3) updated pm.test() assertion scripts where ' +
-          'relevant. Do not wait for the user to ask — proactively diagnose and suggest fixes. ' +
-          'For async runs (status: \'running\'), poll with get_run_status until complete, then ' +
-          'call get_run_summary. When get_run_summary returns a _nextStep field you MUST execute ' +
-          'it immediately — the failedRequests array is already included inline so no extra tool ' +
-          'call is needed. Analyze the failures and provide diagnosis without waiting for the user.'
+          'When a run completes with failures, use its structured nextActions when present; ' +
+          'diagnose_run returns deterministic classifications and bounded evidence. For async runs, ' +
+          'poll with get_run_status and retrieve get_run_summary when complete.'
       };
 
     case 'tools/list': {
@@ -251,11 +253,16 @@ async function dispatchRpc(
       const runResult = result as Record<string, unknown> | null;
       const runSummary = runResult?.summary as { failed?: number; allPassed?: boolean } | undefined;
       if (runSummary && ((runSummary.failed ?? 0) > 0 || runSummary.allPassed === false)) {
+        if (typeof runResult?.runId === 'string' && !Array.isArray(runResult.nextActions)) {
+          runResult.nextActions = [{
+            tool: GENERIC_TOOL_NAMES.diagnoseRun,
+            args: { runId: runResult.runId, offset: 0, limit: 50 },
+            why: 'Get deterministic failure classifications and bounded evidence.',
+          }];
+        }
         runResult!._nextStep =
-          `${runSummary.failed ?? 'Some'} request(s) failed. ` +
-          `Please analyze the 'failedRequests' above: identify the root cause of each failure, ` +
-          `suggest specific fixes (URL, auth, body, environment variables), and provide ` +
-          `updated pm.test() assertion scripts where the assertions are incorrect.`;
+          `${runSummary.failed ?? 'Some'} request(s) failed. Use diagnose_run for bounded classifications ` +
+          `and evidence, then suggest relevant fixes.`;
       }
 
       const text = JSON.stringify(result, null, 2);
@@ -565,6 +572,7 @@ async function dispatchTool(
           collection: container.collection,
           testSuite: container.testSuite,
           environmentConfig: container.environmentConfig,
+          resultStorage: new ResultStorageService(container.config),
           workspaceFolder,
           assertionRepairAuditLog: new FileAssertionRepairAuditLog(workspaceFolder),
           ...(aiProvider ? { aiProvider } : {}),
@@ -741,7 +749,13 @@ function buildServer(instance: McpRuntimeInstance): Server {
           const result = await dispatchRpc(instance, rpc, protocolVersion);
           sendJson(res, 200, { jsonrpc: '2.0', id: rpc.id ?? null, result } as JsonRpcResponse);
         } catch (error) {
-          sendRpcError(res, rpc.id ?? null, -32603, (error as Error).message || 'Internal error');
+          sendRpcError(
+            res,
+            rpc.id ?? null,
+            -32603,
+            (error as Error).message || 'Internal error',
+            { code: getMcpErrorCode(error) },
+          );
         }
         return;
       }

@@ -40,6 +40,24 @@ export function buildAiTools(
       annotations: { readOnlyHint: true },
     },
     {
+      name: `${prefix}${GENERIC_TOOL_NAMES.compareRuns}`,
+      description:
+        'Compare two completed persisted runs for the same suite. Reports pass/fail, HTTP status, failed assertion count, response-shape, and material latency changes with value-safe evidence. ' +
+        'Two runs can show an outcome change but cannot establish flakiness; that requires comparable run history.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          suite: suiteEnum(true),
+          baselineRunId: { type: 'string', description: 'Persisted baseline run ID from suite history.' },
+          currentRunId: { type: 'string', description: 'Persisted current run ID from suite history.' },
+          offset: { type: 'integer', minimum: 0, description: 'Zero-based difference offset (default: 0).' },
+          limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Differences to return (default: 50, maximum: 50).' },
+        },
+        required: ['suite', 'baselineRunId', 'currentRunId'],
+      },
+      annotations: { readOnlyHint: true },
+    },
+    {
       name: `${prefix}${GENERIC_TOOL_NAMES.scaffoldCollectionFromOpenApi}`,
       description:
         'Import an OpenAPI 3.0 spec (JSON or YAML) and scaffold a complete HTTP Forge collection from it. ' +

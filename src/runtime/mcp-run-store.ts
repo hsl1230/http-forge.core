@@ -8,6 +8,7 @@
  */
 
 import { createHash } from 'crypto';
+import { McpToolError } from './mcp-errors';
 
 export interface McpRunRecord {
   id: string;
@@ -197,7 +198,7 @@ export class McpRunStore {
     }
     const rec = this.store.get(runId);
     if (!rec) {
-      throw new Error(
+      throw new McpToolError('NOT_FOUND',
         `Run "${runId}" not found. It may have expired (1-hour TTL) or never existed.`
       );
     }

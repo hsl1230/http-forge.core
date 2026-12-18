@@ -40,6 +40,8 @@ export type { McpDispatchServices, McpRunCallbacks } from './runtime/mcp-dispatc
 export { buildPromptResult, MCP_PROMPTS } from './runtime/mcp-prompts';
 export type { McpPromptArg, McpPromptDef, PromptResult } from './runtime/mcp-prompts';
 export { McpRunStore } from './runtime/mcp-run-store';
+export { MCP_ERROR_CODES, McpToolError, getMcpErrorCode } from './runtime/mcp-errors';
+export type { McpErrorCode } from './runtime/mcp-errors';
 export type { McpRunRecord } from './runtime/mcp-run-store';
 export { FileAssertionRepairAuditLog } from './runtime/mcp-audit-log';
 export type { AssertionRepairAuditEvent, IAssertionRepairAuditLog } from './runtime/mcp-handlers/types';
@@ -226,6 +228,8 @@ export type { EnhanceCollectionOptions, EnhanceCollectionService, EnhanceProgres
 export { classifyRequestFailure, classifyRunFailures } from './infrastructure/analysis/run-diagnostics';
 export { buildRunFailureClusters, getRunFailureNextAction } from './infrastructure/analysis/run-failure-clusters';
 export type { RunFailureCluster } from './infrastructure/analysis/run-failure-clusters';
+export { comparePersistedRuns } from './infrastructure/analysis/run-comparison';
+export type { ComparePersistedRunsOptions } from './infrastructure/analysis/run-comparison';
 export type {
     RunDiagnosticAssertion,
     RunDiagnosticResult,

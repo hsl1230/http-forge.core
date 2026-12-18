@@ -177,9 +177,8 @@ export function buildGenericTools(
         'Get the pass/fail summary of a completed async run (total, passed, failed counts). ' +
         'Use after get_run_status shows "completed". ' +
         'When failures are present the response includes a failedRequests array with full details ' +
-        '(method, url, requestBody, status, responseBody, failedTests) and a _nextStep directive. ' +
-        'You MUST follow the _nextStep directive immediately — analyze the failures and provide ' +
-        'diagnosis without waiting for the user to ask.',
+        '(method, url, requestBody, status, responseBody, failedTests) and a structured nextActions ' +
+        'entry for diagnose_run. A legacy _nextStep hint is also included for compatibility.',
       inputSchema: {
         type: 'object',
         properties: {

@@ -44,6 +44,17 @@ interface RepairModelOutput {
   evidence?: unknown;
 }
 
+/**
+ * A repair that merely asserts an observed 4xx/5xx response can mask a product
+ * regression. Keep the proposal usable, but flag it for explicit review.
+ */
+function acceptsObservedErrorStatus(script: string, status: number | undefined): boolean {
+  if (status === undefined || status < 400) return false;
+  const code = String(status);
+  return new RegExp(`\\.to\\.have\\.status\\(\\s*['"]?${code}['"]?\\s*\\)`).test(script)
+    || new RegExp(`pm\\.expect\\(\\s*pm\\.response\\.code\\s*\\)\\.to\\.(?:equal|eql)\\(\\s*${code}\\s*\\)`).test(script);
+}
+
 function extractFencedScript(raw: string): string | undefined {
   const match = raw.match(/```(?:js|javascript)?\s*([\s\S]*?)```/);
   return match?.[1]?.trim() || undefined;
@@ -153,7 +164,12 @@ export async function proposeAssertionRepair(
       confidence: input.response ? 'medium' : 'low',
       evidence,
       preview: `Rewrite post-response script for "${input.request?.name ?? input.request?.url ?? 'request'}"${failedCount ? ` (${failedCount} failed assertion${failedCount === 1 ? '' : 's'})` : ''}`,
-      warnings: parsed.rationale ? [`AI rationale: ${parsed.rationale}`] : [],
+      warnings: [
+        ...(parsed.rationale ? [`AI rationale: ${parsed.rationale}`] : []),
+        ...(acceptsObservedErrorStatus(parsed.script, input.response?.status)
+          ? [`AI proposal accepts HTTP ${input.response?.status}, the observed error response. Confirm the intended API contract before applying; matching a failure response can mask a product bug.`]
+          : []),
+      ],
     },
   );
 }

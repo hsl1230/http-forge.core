@@ -30,6 +30,8 @@ export interface McpDispatchServices {
   collection: import('../../types/collection').ICollectionService;
   testSuite: import('../../infrastructure/test-suite/interfaces').ITestSuiteService;
   environmentConfig: import('../../types/environment-config').IEnvironmentConfigService;
+  /** Read-only access to persisted run manifests, indexes and result details. */
+  resultStorage: import('../../infrastructure/test-suite/result-storage').IResultStorageService;
   /** Absolute path to the workspace folder — used by AI-native tools. */
   workspaceFolder?: string;
   /** Absolute path to bundled documentation (e.g. extension resources/docs) — used by documentation tools. */

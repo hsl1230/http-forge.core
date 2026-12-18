@@ -10,12 +10,13 @@ import { decodeFolderPath, enumerateFolders, flattenRequests, normalizeFolderInp
 import type { McpDispatchServices } from './types';
 import type { McpRunRecord, McpRunStore } from '../mcp-run-store';
 import { GENERIC_TOOL_NAMES } from '../mcp-tool-names';
+import { McpToolError } from '../mcp-errors';
 
 export { decodeFolderPath, enumerateFolders, flattenRequests, normalizeFolderInput } from '../mcp-collection-utils';
 
 /** Build a "Bad request" error used across all tool handlers. */
 export function badRequest(msg: string): Error {
-  return new Error(`Bad request: ${msg}`);
+  return new McpToolError('VALIDATION', `Bad request: ${msg}`);
 }
 
 /** Resolve a collection by id, exact name, case-insensitive name, or substring. */

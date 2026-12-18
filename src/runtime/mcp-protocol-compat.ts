@@ -16,6 +16,7 @@ export const MCP_OBJECT_OUTPUT_SCHEMA = {
 
 const STRUCTURED_OUTPUT_TOOL_SUFFIXES = [
   'diagnose_run',
+  'compare_runs',
   'run_request',
   'run_folder',
   'run_collection',

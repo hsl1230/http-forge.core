@@ -26,5 +26,6 @@ describe('MCP structured output compatibility', () => {
     expect(legacyDiagnosis).not.toHaveProperty('outputSchema');
     expect(modernDiagnosis?.outputSchema).toMatchObject({ type: 'object', additionalProperties: true });
     expect(modernTools.find((tool) => tool.name === 'run_suite')?.outputSchema).toMatchObject({ type: 'object' });
+    expect(modernTools.find((tool) => tool.name === 'compare_runs')?.outputSchema).toMatchObject({ type: 'object' });
   });
 });

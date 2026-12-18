@@ -21,6 +21,7 @@ export const GENERIC_TOOL_NAMES = {
   getFailedRequests: 'get_failed_requests',
   getRequestResult: 'get_request_result',
   diagnoseRun: 'diagnose_run',
+  compareRuns: 'compare_runs',
   cancelRun: 'cancel_run',
   // Tier 4 — variable inspection
   setVariable: 'set_variable',
