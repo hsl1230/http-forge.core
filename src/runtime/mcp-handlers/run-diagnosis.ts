@@ -11,6 +11,7 @@ import { GENERIC_TOOL_NAMES } from '../mcp-tool-names';
 import { createMcpResultEnvelope } from '../mcp-result-envelope';
 import type { McpToolHandler } from './types';
 
+const DEFAULT_DIAGNOSED_FAILURES = 50;
 const MAX_DIAGNOSED_FAILURES = 50;
 
 function clipOutputText(value: string, limit: number): string {
@@ -90,12 +91,18 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
       });
     }
 
-    const failures = record.failedRequests
-      .slice(0, MAX_DIAGNOSED_FAILURES)
+    const offset = typeof args.offset === 'number' && Number.isFinite(args.offset)
+      ? Math.max(0, Math.floor(args.offset))
+      : 0;
+    const limit = typeof args.limit === 'number' && Number.isFinite(args.limit)
+      ? Math.min(MAX_DIAGNOSED_FAILURES, Math.max(1, Math.floor(args.limit)))
+      : DEFAULT_DIAGNOSED_FAILURES;
+    const page = record.failedRequests.slice(offset, offset + limit);
+    const failures = page
       .flatMap((failure) => failure && typeof failure === 'object' ? [toFailureRecord(failure as object)] : [])
       .filter((failure): failure is RunFailureRecord => failure !== undefined);
     const classifications = classifyRunFailures(failures.map(toDiagnosticInput));
-    const evidencePage = buildRunFailureEvidencePage(failures, MAX_DIAGNOSED_FAILURES);
+    const evidencePage = buildRunFailureEvidencePage(failures, limit);
     const evidenceIdByRequest = new Map(evidencePage.evidence.map((item) => [
       `${item.requestId}\u0000${item.iteration}`,
       item.evidenceId,
@@ -121,7 +128,9 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
       }
     }
 
-    const truncated = evidencePage.shown < record.failedRequests.length || evidencePage.truncated;
+    const totalFailures = record.failedRequests.length;
+    const nextOffset = offset + page.length;
+    const truncated = nextOffset < totalFailures || evidencePage.truncated;
     return createMcpResultEnvelope({
       summary: `Diagnosis completed for ${classifications.length} failed request(s).`,
       data: {
@@ -134,8 +143,9 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
         ...(aiNarrative ? { aiNarrative } : {}),
         evidence: evidencePage.evidence,
         evidencePage: {
+          offset,
           shown: evidencePage.shown,
-          total: record.failedRequests.length,
+          total: totalFailures,
           truncated,
         },
         diagnoses: classifications.map((classification) => ({
@@ -151,9 +161,9 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
       warnings,
       truncated,
       nextActions: truncated ? [{
-        tool: GENERIC_TOOL_NAMES.getFailedRequests,
-        args: { runId: record.id, offset: evidencePage.shown, limit: MAX_DIAGNOSED_FAILURES },
-        why: 'Fetch the remaining failed requests because this diagnosis page was truncated.',
+        tool: GENERIC_TOOL_NAMES.diagnoseRun,
+        args: { runId: record.id, offset: nextOffset, limit },
+        why: 'Diagnose the next page of failures because this result is truncated.',
       }] : [],
     });
   },

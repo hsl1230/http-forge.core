@@ -7,18 +7,50 @@ import { GENERIC_TOOL_NAMES } from '../mcp-tool-schemas';
 import {
   applyMcpBodyTruncation,
   badRequest,
+  completedMcpRunResult,
   enumerateFolders,
   flattenRequests,
+  MCP_MAX_WAIT_MS,
   normalizeFolderInput,
   resolveCollectionByLabel,
   resolveSuiteByLabel,
+  waitForMcpRun,
 } from './helpers';
-import type { McpToolHandler } from './types';
+import type { McpToolHandler, McpToolContext } from './types';
+
+function parseWaitMs(args: Record<string, unknown>): number | undefined {
+  if (args.waitMs === undefined) return undefined;
+  if (typeof args.waitMs !== 'number' || !Number.isFinite(args.waitMs) || args.waitMs < 0) {
+    throw badRequest('"waitMs" must be a non-negative number');
+  }
+  return Math.min(MCP_MAX_WAIT_MS, Math.floor(args.waitMs));
+}
+
+async function executeWithOptionalWait(
+  ctx: McpToolContext,
+  execute: (args: Record<string, unknown>) => Promise<unknown>,
+): Promise<unknown> {
+  const waitMs = parseWaitMs(ctx.args);
+  if (waitMs === undefined) return execute(ctx.args);
+  const initial = await execute({ ...ctx.args, async: true });
+  if (!initial || typeof initial !== 'object' || typeof (initial as { runId?: unknown }).runId !== 'string') {
+    return initial;
+  }
+  const runId = (initial as { runId: string }).runId;
+  try {
+    ctx.runStore.require(runId);
+  } catch {
+    return initial;
+  }
+  const record = await waitForMcpRun(ctx.runStore, runId, waitMs);
+  return completedMcpRunResult(record, waitMs);
+}
 
 export const executionHandlers: McpToolHandler[] = [
   {
     toolNames: [GENERIC_TOOL_NAMES.runRequest],
-    handle({ args, services, collections, callbacks }) {
+    handle(ctx) {
+      const { args, collections, callbacks } = ctx;
       const col = resolveCollectionByLabel(args.collection, collections);
       const flat = flattenRequests(col);
       const requestIdArg =
@@ -50,14 +82,15 @@ export const executionHandlers: McpToolHandler[] = [
         }
       }
       const include = Array.isArray(args.include) ? (args.include as string[]) : [];
-      return callbacks.runRequest(col, match.request.id, args)
+      return executeWithOptionalWait(ctx, (runArgs) => callbacks.runRequest(col, match!.request.id, runArgs))
         .then((r) => applyMcpBodyTruncation(r, include));
     },
   },
 
   {
     toolNames: [GENERIC_TOOL_NAMES.runFolder],
-    handle({ args, collections, callbacks }) {
+    handle(ctx) {
+      const { args, collections, callbacks } = ctx;
       const col = resolveCollectionByLabel(args.collection, collections);
       if (typeof args.folder !== 'string' || !args.folder.trim()) {
         throw badRequest('the "folder" argument is required');
@@ -81,31 +114,33 @@ export const executionHandlers: McpToolHandler[] = [
         );
       }
       const folderInclude = Array.isArray(args.include) ? (args.include as string[]) : [];
-      return callbacks.runFolder(col, folderPath, args)
+      return executeWithOptionalWait(ctx, (runArgs) => callbacks.runFolder(col, folderPath, runArgs))
         .then((r) => applyMcpBodyTruncation(r, folderInclude));
     },
   },
 
   {
     toolNames: [GENERIC_TOOL_NAMES.runCollection],
-    handle({ args, collections, callbacks }) {
+    handle(ctx) {
+      const { args, collections, callbacks } = ctx;
       const col = resolveCollectionByLabel(args.collection, collections);
       const colInclude = Array.isArray(args.include) ? (args.include as string[]) : [];
-      return callbacks.runCollection(col, args)
+      return executeWithOptionalWait(ctx, (runArgs) => callbacks.runCollection(col, runArgs))
         .then((r) => applyMcpBodyTruncation(r, colInclude));
     },
   },
 
   {
     toolNames: [GENERIC_TOOL_NAMES.runSuite],
-    handle({ args, services, callbacks }) {
+    handle(ctx) {
+      const { args, services, callbacks } = ctx;
       const suiteArg = args.suite;
       if (typeof suiteArg !== 'string' || !suiteArg.trim()) {
         throw badRequest('the "suite" argument is required');
       }
       return resolveSuiteByLabel(suiteArg, services).then((suite) => {
         const suiteInclude = Array.isArray(args.include) ? (args.include as string[]) : [];
-        return callbacks.runSuite(suite.id, suite.name, args)
+        return executeWithOptionalWait(ctx, (runArgs) => callbacks.runSuite(suite.id, suite.name, runArgs))
           .then((r) => applyMcpBodyTruncation(r, suiteInclude));
       });
     },

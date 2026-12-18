@@ -127,11 +127,36 @@ describe('diagnose_run MCP handler', () => {
         diagnosed: 50,
         clusterCount: 1,
         clusters: [{ category: 'server', reasonCode: 'HTTP_SERVER_FAILURE', failureCount: 50 }],
-        evidencePage: { shown: 50, total: 51, truncated: true },
+        evidencePage: { offset: 0, shown: 50, total: 51, truncated: true },
       },
       nextActions: [{
-        tool: GENERIC_TOOL_NAMES.getFailedRequests,
+        tool: GENERIC_TOOL_NAMES.diagnoseRun,
         args: { runId: run.id, offset: 50, limit: 50 },
+      }],
+    });
+  });
+
+  it('diagnoses a requested failure page and points to the following page', async () => {
+    const store = new McpRunStore();
+    const run = store.create('payments', 4);
+    run.status = 'completed';
+    run.failedRequests = Array.from({ length: 4 }, (_, index) => ({
+      requestId: `request-${index}`,
+      name: `Request ${index}`,
+      iteration: 1,
+      status: 500,
+    }));
+    const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.diagnoseRun)!;
+
+    await expect(handler.handle({ args: { runId: run.id, offset: 1, limit: 2 }, runStore: store } as never)).resolves.toMatchObject({
+      truncated: true,
+      data: {
+        diagnosed: 2,
+        evidencePage: { offset: 1, shown: 2, total: 4, truncated: true },
+      },
+      nextActions: [{
+        tool: GENERIC_TOOL_NAMES.diagnoseRun,
+        args: { runId: run.id, offset: 3, limit: 2 },
       }],
     });
   });

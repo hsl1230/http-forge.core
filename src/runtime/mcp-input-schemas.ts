@@ -28,6 +28,14 @@ export const REQUEST_INPUT_SCHEMA = {
       type: 'string',
       description: 'Replace the request body (JSON string). Omit to use the saved body.'
     },
+    async: {
+      type: 'boolean',
+      description: 'When true, start execution in the background and return a runId.'
+    },
+    waitMs: {
+      type: 'integer', minimum: 0, maximum: 10000,
+      description: 'Wait up to this many milliseconds for completion (server cap: 10000). On timeout, return a pollable runId.'
+    },
     include: {
       type: 'array',
       items: { type: 'string', enum: ['headers', 'cookies', 'tests', 'consoleOutput', 'report', 'fullBody'] },
@@ -57,7 +65,11 @@ export const COLLECTION_INPUT_SCHEMA = {
     async: {
       type: 'boolean',
       description: 'When true, start the run in the background and return a runId immediately. Use get_run_status / get_failed_requests to poll results. Recommended for folders with many requests.'
-    }
+    },
+    waitMs: {
+      type: 'integer', minimum: 0, maximum: 10000,
+      description: 'Wait up to this many milliseconds for completion (server cap: 10000). On timeout, return a pollable runId.'
+    },
   }
 } as const;
 
@@ -83,7 +95,11 @@ export const FOLDER_INPUT_SCHEMA = {
     async: {
       type: 'boolean',
       description: 'When true, start the run in the background and return a runId immediately. Use get_run_status / get_failed_requests to poll results. Recommended for folders with many requests.'
-    }
+    },
+    waitMs: {
+      type: 'integer', minimum: 0, maximum: 10000,
+      description: 'Wait up to this many milliseconds for completion (server cap: 10000). On timeout, return a pollable runId.'
+    },
   }
 } as const;
 
@@ -103,6 +119,10 @@ export const SUITE_INPUT_SCHEMA = {
     async: {
       type: 'boolean',
       description: 'When true, start the run in the background and return a runId immediately. Use get_run_status / get_failed_requests to poll results.'
+    },
+    waitMs: {
+      type: 'integer', minimum: 0, maximum: 10000,
+      description: 'Wait up to this many milliseconds for completion (server cap: 10000). On timeout, return a pollable runId.'
     },
     requestFilter: {
       type: 'array',

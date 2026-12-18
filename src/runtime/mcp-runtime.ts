@@ -377,8 +377,29 @@ function startAsyncRun(
     if (record.status === 'cancelled') return; // preserve cancellation
     record.status = 'completed';
     record.completedAt = Date.now();
-    record.summary = result?.summary ?? record.summary;
-    if (result?.failedRequests) record.failedRequests = result.failedRequests;
+    if (result?.summary) {
+      record.summary = result.summary;
+    } else if (typeof result?.allPassed === 'boolean') {
+      record.summary = {
+        total: 1,
+        passed: result.allPassed ? 1 : 0,
+        failed: result.allPassed ? 0 : 1,
+        allPassed: result.allPassed,
+      };
+    }
+    if (Array.isArray(result?.results)) record.allResults = result.results;
+    else if (result && typeof result === 'object') record.allResults = [result];
+    if (Array.isArray(result?.failedRequests)) record.failedRequests = result.failedRequests;
+    else if (result?.allPassed === false) record.failedRequests = [{
+      ...result,
+      requestId: result.requestId ?? result.request ?? record.suiteName,
+      name: result.name ?? result.request ?? record.suiteName,
+      iteration: result.iteration ?? 1,
+      method: result.method ?? result.executedRequest?.method,
+      url: result.url ?? result.executedRequest?.url,
+      requestHeaders: result.requestHeaders ?? result.executedRequest?.headers,
+      requestBody: result.requestBody ?? result.executedRequest?.body,
+    }];
     if (result?.noAssertionExamples) record.noAssertionExamples = result.noAssertionExamples;
     record.reportPath = result?.report?.uri?.replace('file://', '') ?? null;
     record.progress.completed = record.progress.total;
@@ -406,7 +427,7 @@ function buildRunCallbacks(
   const workspaceFolder = instance.workspaceFolder;
   return {
     async runRequest(col, requestId, a) {
-      return withMcpExecutionDefaults(() => runRequest({
+      const execute = () => withMcpExecutionDefaults(() => runRequest({
         workspaceFolder,
         collectionId: col.id,
         requestId,
@@ -417,6 +438,11 @@ function buildRunCallbacks(
         body: a.body as string | undefined,
         include: a.include as string[] | undefined,
       }));
+      if (a.async === true) {
+        const requestName = flattenRequests(col).find(({ request }) => request.id === requestId)?.request.name ?? requestId;
+        return startAsyncRun(instance.runStore, `${col.name} / ${requestName}`, 1, execute);
+      }
+      return execute();
     },
     async runFolder(col, folderPath, a) {
       const requestCount = flattenRequests(col).filter(
