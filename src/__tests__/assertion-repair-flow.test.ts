@@ -8,7 +8,7 @@ import { McpRunStore } from '../runtime/mcp-run-store';
 const BASE_SCRIPT = `pm.test('old status', () => pm.response.to.have.status(201));`;
 const REPAIRED_SCRIPT = `pm.test('new status', () => pm.response.to.have.status(200));`;
 
-function createWorld(method = 'GET') {
+function createWorld(method = 'GET', hostApproval = true) {
   const request: CollectionRequestItem = {
     type: 'request',
     id: 'request-1',
@@ -35,6 +35,7 @@ function createWorld(method = 'GET') {
     collectionId: collection.id,
     requestId: request.id,
     requestName: request.name,
+    beforeEvidence: { status: 401, allPassed: false, failedAssertions: ['status is authorized'] },
     baseScript: BASE_SCRIPT,
     proposedScript: REPAIRED_SCRIPT,
   });
@@ -47,6 +48,7 @@ function createWorld(method = 'GET') {
         return true;
       },
     } as unknown as McpDispatchServices['collection'],
+    assertionRepairApproval: async () => hostApproval,
     testSuite: {} as McpDispatchServices['testSuite'],
     environmentConfig: {} as McpDispatchServices['environmentConfig'],
   };
@@ -59,7 +61,12 @@ function createWorld(method = 'GET') {
     callbacks: {
       runRequest: async () => {
         executions += 1;
-        return { status: 200, ok: true, allPassed: true };
+        return {
+          status: 200,
+          ok: true,
+          allPassed: true,
+          assertions: [{ name: 'status is 200', passed: true, status: 'passed' }],
+        };
       },
       runFolder: async () => ({}),
       runCollection: async () => ({}),
@@ -100,6 +107,25 @@ describe('approved assertion repair flow', () => {
     expect(world.currentScript).toBe(BASE_SCRIPT);
   });
 
+  it('requires approval from the trusted host prompt even when the caller sets approved=true', async () => {
+    const world = createWorld('GET', false);
+
+    await expect(handler.handle(world.context(applyArgs(world)))).rejects.toThrow('not approved in the host prompt');
+    expect(world.writes).toBe(0);
+    expect(world.executions).toBe(0);
+    expect(world.currentScript).toBe(BASE_SCRIPT);
+  });
+
+  it('blocks application when the MCP host has no trusted approval provider', async () => {
+    const world = createWorld();
+    const context = world.context(applyArgs(world));
+    delete context.services.assertionRepairApproval;
+
+    await expect(handler.handle(context)).rejects.toThrow('no trusted approval prompt');
+    expect(world.writes).toBe(0);
+    expect(world.executions).toBe(0);
+  });
+
   it('rejects a changed preview hash and a stale base script', async () => {
     const changedHash = createWorld();
     await expect(handler.handle(worldContext(changedHash, { proposalHash: 'changed' }))).rejects.toThrow('does not match the preview');
@@ -119,7 +145,14 @@ describe('approved assertion repair flow', () => {
     const world = createWorld();
     const result = await handler.handle(world.context(applyArgs(world, { environment: 'Local QA' }))) as {
       status: string;
-      data: { verification: { status: string; environment: string; responseStatus: number } };
+      data: { verification: {
+        status: string;
+        environment: string;
+        responseStatus: number;
+        before: { status: number; failedAssertions: string[] };
+        after: { status: number; assertions: Array<{ name: string; passed: boolean }> };
+        recordedAt: number;
+      } };
     };
 
     expect(world.currentScript).toBe(REPAIRED_SCRIPT);
@@ -127,8 +160,15 @@ describe('approved assertion repair flow', () => {
     expect(world.executions).toBe(1);
     expect(result).toMatchObject({
       status: 'success',
-      data: { verification: { status: 'verified', environment: 'Local QA', responseStatus: 200 } },
+      data: { verification: {
+        status: 'verified',
+        environment: 'Local QA',
+        responseStatus: 200,
+        before: { status: 401, failedAssertions: ['status is authorized'] },
+        after: { status: 200, assertions: [{ name: 'status is 200', passed: true }] },
+      } },
     });
+    expect(result.data.verification.recordedAt).toBeGreaterThan(0);
     await expect(handler.handle(world.context(applyArgs(world, { environment: 'Local QA' })))).rejects.toThrow('already been applied');
   });
 

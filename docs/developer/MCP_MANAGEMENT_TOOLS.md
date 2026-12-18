@@ -1482,10 +1482,16 @@ Tier 5 — Agentic AI + gap-closure (added v0.6)
 one-hour `proposalId` and `proposalHash`, bound to the exact current script,
 target request, and proposed script. Show the script diff and evidence, then
 wait for explicit user approval before calling `apply_assertion_repair` with
-those exact identifiers and `approved:true`. A changed current script or
+those exact identifiers and `approved:true`. In VS Code, the host then opens a
+modal showing the proposal identity, target, current script, and proposed
+script; the write is blocked unless the user accepts that modal. Hosts without
+a trusted approval callback cannot apply repairs. A changed current script or
 proposal hash is rejected. Verification runs only `GET`, `HEAD`, or `OPTIONS`
 requests and requires an explicit environment; all other cases are reported as
 inconclusive without a network request.
+The apply result and in-memory proposal record include a before/after snapshot
+(source run status and failed assertions; verification status, response status,
+and assertion outcomes). Response bodies and assertion messages are omitted.
 
 > `suggest_structural_improvements` emits actionable suggestions (`rename`, `duplicate`,
 > `merge`, `move`, `reorder`, `remove`) and `apply_structural_improvements` applies them,

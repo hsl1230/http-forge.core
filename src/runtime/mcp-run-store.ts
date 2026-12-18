@@ -31,6 +31,16 @@ export interface AssertionRepairVerification {
   responseStatus?: number;
   allPassed?: boolean;
   reason?: string;
+  before?: AssertionRepairRunEvidence;
+  after?: AssertionRepairRunEvidence;
+  recordedAt: number;
+}
+
+export interface AssertionRepairRunEvidence {
+  status?: number;
+  allPassed?: boolean;
+  failedAssertions?: string[];
+  assertions?: Array<{ name: string; passed: boolean; status?: string }>;
 }
 
 export interface AssertionRepairProposalRecord {
@@ -40,6 +50,7 @@ export interface AssertionRepairProposalRecord {
   requestId: string;
   requestName: string;
   runId?: string;
+  beforeEvidence?: AssertionRepairRunEvidence;
   baseScriptHash: string;
   proposedScript: string;
   createdAt: number;
@@ -52,11 +63,28 @@ export interface NewAssertionRepairProposal {
   requestId: string;
   requestName: string;
   runId?: string;
+  beforeEvidence?: AssertionRepairRunEvidence;
   baseScript: string;
   proposedScript: string;
 }
 
 const RUN_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+function cloneRepairEvidence(evidence: AssertionRepairRunEvidence): AssertionRepairRunEvidence {
+  return {
+    ...evidence,
+    ...(evidence.failedAssertions ? { failedAssertions: [...evidence.failedAssertions] } : {}),
+    ...(evidence.assertions ? { assertions: evidence.assertions.map((assertion) => ({ ...assertion })) } : {}),
+  };
+}
+
+function cloneRepairVerification(verification: AssertionRepairVerification): AssertionRepairVerification {
+  return {
+    ...verification,
+    ...(verification.before ? { before: cloneRepairEvidence(verification.before) } : {}),
+    ...(verification.after ? { after: cloneRepairEvidence(verification.after) } : {}),
+  };
+}
 
 export class McpRunStore {
   private readonly store = new Map<string, McpRunRecord>();
@@ -92,13 +120,14 @@ export class McpRunStore {
       requestId: input.requestId,
       requestName: input.requestName,
       ...(input.runId ? { runId: input.runId } : {}),
+      ...(input.beforeEvidence ? { beforeEvidence: cloneRepairEvidence(input.beforeEvidence) } : {}),
       baseScriptHash,
       proposedScript: input.proposedScript,
       createdAt: Date.now(),
       status: 'pending',
     };
     this.assertionRepairProposals.set(id, record);
-    return { ...record };
+    return { ...record, ...(record.beforeEvidence ? { beforeEvidence: cloneRepairEvidence(record.beforeEvidence) } : {}) };
   }
 
   getAssertionRepairProposal(id: string): AssertionRepairProposalRecord | undefined {
@@ -108,14 +137,14 @@ export class McpRunStore {
       this.assertionRepairProposals.delete(id);
       return undefined;
     }
-    return { ...proposal };
+    return { ...proposal, ...(proposal.beforeEvidence ? { beforeEvidence: cloneRepairEvidence(proposal.beforeEvidence) } : {}) };
   }
 
   markAssertionRepairApplied(id: string, verification: AssertionRepairVerification): void {
     const proposal = this.assertionRepairProposals.get(id);
     if (!proposal || proposal.status !== 'applying') throw new Error('Assertion repair proposal is not claimed for application');
     proposal.status = 'applied';
-    proposal.verification = { ...verification };
+    proposal.verification = cloneRepairVerification(verification);
   }
 
   claimAssertionRepairProposal(id: string): boolean {
@@ -133,7 +162,7 @@ export class McpRunStore {
   updateAssertionRepairVerification(id: string, verification: AssertionRepairVerification): void {
     const proposal = this.assertionRepairProposals.get(id);
     if (!proposal || proposal.status !== 'applied') throw new Error('Assertion repair proposal has not been applied');
-    proposal.verification = { ...verification };
+    proposal.verification = cloneRepairVerification(verification);
   }
 
   /** Allocate a new record, register it, and return it. */

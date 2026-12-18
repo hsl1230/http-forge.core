@@ -25,6 +25,17 @@ export interface McpDispatchServices {
    * built-in heuristics when absent or on provider errors.
    */
   aiProvider?: import('../../infrastructure/ai/ai-provider').IAiProvider;
+  /** Host-owned, out-of-model approval prompt for assertion-repair writes. */
+  assertionRepairApproval?: (request: {
+    proposalId: string;
+    proposalHash: string;
+    collection: string;
+    request: string;
+    method: string;
+    environment?: string;
+    baseScript: string;
+    proposedScript: string;
+  }) => Promise<boolean>;
 }
 
 /**

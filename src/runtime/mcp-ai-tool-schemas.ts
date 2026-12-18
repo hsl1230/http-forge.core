@@ -492,7 +492,7 @@ export function buildAiTools(
     {
       name: `${prefix}${GENERIC_TOOL_NAMES.applyAssertionRepair}`,
       description:
-        'Apply a previously previewed assertion repair after the user explicitly approves its exact proposal ID and hash. ' +
+        'Apply a previously previewed assertion repair after the user explicitly approves its exact proposal ID and hash in the MCP host confirmation prompt. ' +
         'Rejects stale scripts and altered previews. Verification runs only GET, HEAD, or OPTIONS requests, and only when an explicit environment is supplied; other cases are reported as inconclusive.',
       inputSchema: {
         type: 'object',

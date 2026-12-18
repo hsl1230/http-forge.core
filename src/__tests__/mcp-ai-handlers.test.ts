@@ -163,6 +163,7 @@ describe('MCP AI handlers — heal_assertions', () => {
                     proposalId?: string;
                     proposalHash?: string;
                     approvalRequired?: boolean;
+                    beforeEvidence?: { status?: number; failedAssertions: string[] };
                 };
                 instructions: string[];
             };
@@ -173,8 +174,12 @@ describe('MCP AI handlers — heal_assertions', () => {
         expect(result.task.repairDraft?.proposalId).toBeTruthy();
         expect(result.task.repairDraft?.proposalHash).toMatch(/^[a-f0-9]{64}$/);
         expect(result.task.repairDraft?.approvalRequired).toBe(true);
-        expect(prompt).toContain('Observed response: 200');
-        expect(prompt).toContain('{"id":7,"name":"Ada"}');
+        expect(result.task.repairDraft?.beforeEvidence).toMatchObject({
+            status: 200,
+            failedAssertions: ['old status assertion'],
+        });
+        expect(prompt).toContain('"status":200');
+        expect(prompt).toContain('"body":"{\\"id\\":7,\\"name\\":\\"Ada\\"}"');
         expect(result.task.instructions.join(' ')).toContain('explicit user approval');
         expect(result.task.instructions.join(' ')).not.toContain('immediately');
     });

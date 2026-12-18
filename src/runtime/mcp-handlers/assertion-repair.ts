@@ -38,6 +38,22 @@ export const assertionRepairHandlers: McpToolHandler[] = [{
     if (!validation.valid) {
       throw badRequest(`The proposed assertion script is no longer valid: ${validation.fatal.join('; ')}`);
     }
+    if (!services.assertionRepairApproval) {
+      throw badRequest('This MCP host has no trusted approval prompt; apply the repair from an interactive HTTP Forge host');
+    }
+    const approvedByHost = await services.assertionRepairApproval({
+      proposalId,
+      proposalHash,
+      collection: collection.name,
+      request: request.name,
+      method: request.method,
+      ...(typeof args.environment === 'string' && args.environment.trim()
+        ? { environment: args.environment.trim() }
+        : {}),
+      baseScript: currentScript,
+      proposedScript: typeof validation.normalized === 'string' ? validation.normalized : proposal.proposedScript,
+    });
+    if (!approvedByHost) throw badRequest('Assertion repair was not approved in the host prompt');
     if (!runStore.claimAssertionRepairProposal(proposalId)) {
       throw badRequest('Assertion repair proposal is already being applied or has already been applied');
     }
@@ -65,6 +81,8 @@ export const assertionRepairHandlers: McpToolHandler[] = [{
       status: 'inconclusive' as const,
       ...(environment ? { environment } : {}),
       reason: 'Verification was not run because an explicit environment was not supplied or the method is not safe for automatic verification.',
+      ...(proposal.beforeEvidence ? { before: proposal.beforeEvidence } : {}),
+      recordedAt: Date.now(),
     };
     runStore.markAssertionRepairApplied(proposalId, verification);
 
@@ -77,18 +95,39 @@ export const assertionRepairHandlers: McpToolHandler[] = [{
         ) as Record<string, unknown>;
         const allPassed = result.allPassed === true;
         const responseStatus = typeof result.status === 'number' ? result.status : undefined;
+        const afterAssertions = Array.isArray(result.assertions)
+          ? result.assertions.flatMap((entry) => {
+              if (!entry || typeof entry !== 'object') return [];
+              const assertion = entry as Record<string, unknown>;
+              if (typeof assertion.name !== 'string' || typeof assertion.passed !== 'boolean') return [];
+              return [{
+                name: assertion.name.slice(0, 160),
+                passed: assertion.passed,
+                ...(typeof assertion.status === 'string' ? { status: assertion.status } : {}),
+              }];
+            }).slice(0, 30)
+          : [];
         verification = {
           status: allPassed ? 'verified' : result.allPassed === false ? 'unresolved' : 'inconclusive',
           environment,
           ...(responseStatus !== undefined ? { responseStatus } : {}),
           ...(typeof result.allPassed === 'boolean' ? { allPassed: result.allPassed } : {}),
           ...(!allPassed ? { reason: 'The safe-method verification run did not pass all assertions.' } : {}),
+          ...(proposal.beforeEvidence ? { before: proposal.beforeEvidence } : {}),
+          after: {
+            ...(responseStatus !== undefined ? { status: responseStatus } : {}),
+            ...(typeof result.allPassed === 'boolean' ? { allPassed: result.allPassed } : {}),
+            assertions: afterAssertions,
+          },
+          recordedAt: Date.now(),
         };
       } catch {
         verification = {
           status: 'inconclusive',
           environment,
           reason: 'The repair was applied, but the verification request could not be completed.',
+          ...(proposal.beforeEvidence ? { before: proposal.beforeEvidence } : {}),
+          recordedAt: Date.now(),
         };
       }
       runStore.updateAssertionRepairVerification(proposalId, verification);

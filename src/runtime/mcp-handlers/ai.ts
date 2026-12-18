@@ -1122,9 +1122,12 @@ export const aiHandlers: McpToolHandler[] = [
           if (result) {
             lastResponse = {
               status: result.status,
+              allPassed: result.allPassed,
               responseBody: result.responseBody ?? result.body,
               responseHeaders: result.responseHeaders ?? result.headers,
-              failedTests: result.failedTests,
+              failedTests: result.failedTests ?? (Array.isArray(result.assertions)
+                ? result.assertions.filter((assertion) => isRecord(assertion) && assertion.passed === false)
+                : []),
             };
           }
         } catch {
@@ -1190,6 +1193,13 @@ export const aiHandlers: McpToolHandler[] = [
                   requestId: req.id,
                   requestName: req.name,
                   ...(runIdArg ? { runId: runIdArg } : {}),
+                  ...(lastResponse ? {
+                    beforeEvidence: {
+                      ...(typeof lastResponse.status === 'number' ? { status: lastResponse.status } : {}),
+                      ...(typeof lastResponse.allPassed === 'boolean' ? { allPassed: lastResponse.allPassed } : {}),
+                      failedAssertions: failedTests.map(({ name }) => name.slice(0, 160)).slice(0, 30),
+                    },
+                  } : {}),
                   baseScript: currentScript,
                   proposedScript,
                 })
@@ -1202,6 +1212,7 @@ export const aiHandlers: McpToolHandler[] = [
               fatal: proposal.validation.fatal,
               warnings: proposal.warnings,
               script: proposedScript,
+              ...(storedProposal?.beforeEvidence ? { beforeEvidence: storedProposal.beforeEvidence } : {}),
               ...(storedProposal ? {
                 proposalId: storedProposal.id,
                 proposalHash: storedProposal.proposalHash,
@@ -1223,7 +1234,7 @@ export const aiHandlers: McpToolHandler[] = [
             'The current test script may have stale or incorrect assertions (e.g. wrong status code, missing/renamed fields).',
             'Compare task.currentScript against task.lastResponse (if available).',
             'If a validated repairDraft is available, show the user the proposed script diff and explain the evidence.',
-            'Wait for explicit user approval before calling set_request_script (phase: "post-response").',
+            'Wait for explicit user approval, then call apply_assertion_repair with the proposalId, proposalHash, approved:true, collection, request, and an explicit environment if safe-method verification is appropriate.',
             'Do not modify the collection or call a write tool before approval.',
           ],
           collection: col.name,
