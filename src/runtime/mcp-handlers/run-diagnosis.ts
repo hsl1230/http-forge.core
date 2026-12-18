@@ -82,6 +82,53 @@ function toDiagnosticInput(result: RunFailureRecord): RunDiagnosticResult {
   };
 }
 
+function confidenceRank(confidence: RunFailureClassification['confidence']): number {
+  return confidence === 'high' ? 3 : confidence === 'medium' ? 2 : 1;
+}
+
+function buildFailureClusters(
+  classifications: RunFailureClassification[],
+  evidenceIdByRequest: Map<string, string>,
+) {
+  const groups = new Map<string, RunFailureClassification[]>();
+  for (const classification of classifications) {
+    const key = `${classification.category}\u0000${classification.reasonCode}`;
+    const group = groups.get(key) ?? [];
+    group.push(classification);
+    groups.set(key, group);
+  }
+
+  return [...groups.values()]
+    .map((members) => {
+      const first = members[0];
+      const affectedRequests = members.map((member) => ({
+        requestId: clipOutputText(member.requestId, 128),
+        requestName: clipOutputText(member.requestName, 160),
+        iteration: member.iteration,
+        evidenceIds: [evidenceIdByRequest.get(`${member.requestId}\u0000${member.iteration}`)]
+          .filter((id): id is string => Boolean(id)),
+      }));
+      const evidenceIds = [...new Set(affectedRequests.flatMap((request) => request.evidenceIds))];
+      const confidence = members.reduce((lowest, member) =>
+        confidenceRank(member.confidence) < confidenceRank(lowest) ? member.confidence : lowest,
+      first.confidence);
+      return {
+        category: first.category,
+        confidence,
+        reasonCode: first.reasonCode,
+        failureCount: members.length,
+        affectedRequests,
+        evidenceIds,
+        nextAction: NEXT_ACTION[first.category],
+      };
+    })
+    .sort((left, right) =>
+      right.failureCount - left.failureCount
+      || left.category.localeCompare(right.category)
+      || left.reasonCode.localeCompare(right.reasonCode),
+    );
+}
+
 export const runDiagnosisHandlers: McpToolHandler[] = [{
   toolNames: [GENERIC_TOOL_NAMES.diagnoseRun],
   handle({ args, runStore }) {
@@ -109,6 +156,7 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
       `${item.requestId}\u0000${item.iteration}`,
       item.evidenceId,
     ]));
+    const clusters = buildFailureClusters(classifications, evidenceIdByRequest);
 
     const truncated = evidencePage.shown < record.failedRequests.length || evidencePage.truncated;
     return createMcpResultEnvelope({
@@ -118,6 +166,8 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
         runStatus: record.status,
         runSummary: record.summary,
         diagnosed: classifications.length,
+        clusterCount: clusters.length,
+        clusters,
         evidence: evidencePage.evidence,
         evidencePage: {
           shown: evidencePage.shown,

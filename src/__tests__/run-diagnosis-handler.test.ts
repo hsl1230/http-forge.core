@@ -80,11 +80,50 @@ describe('diagnose_run MCP handler', () => {
     expect(handler.handle({ args: { runId: run.id }, runStore: store } as never)).toMatchObject({
       status: 'success',
       truncated: true,
-      data: { diagnosed: 50, evidencePage: { shown: 50, total: 51, truncated: true } },
+      data: {
+        diagnosed: 50,
+        clusterCount: 1,
+        clusters: [{ category: 'server', reasonCode: 'HTTP_SERVER_FAILURE', failureCount: 50 }],
+        evidencePage: { shown: 50, total: 51, truncated: true },
+      },
       nextActions: [{
         tool: GENERIC_TOOL_NAMES.getFailedRequests,
         args: { runId: run.id, offset: 50, limit: 50 },
       }],
     });
+  });
+
+  it('groups matching failure causes and links each affected iteration to evidence', () => {
+    const store = new McpRunStore();
+    const run = store.create('payments', 3);
+    run.status = 'completed';
+    run.summary = { total: 3, passed: 0, failed: 3, allPassed: false };
+    run.failedRequests = [
+      { requestId: 'login', name: 'Login', iteration: 1, status: 401 },
+      { requestId: 'login', name: 'Login', iteration: 2, status: 403 },
+      { requestId: 'charge', name: 'Charge', iteration: 1, status: 500 },
+    ];
+    const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.diagnoseRun)!;
+    const result = handler.handle({ args: { runId: run.id }, runStore: store } as never) as {
+      data: {
+        clusters: Array<{
+          category: string;
+          failureCount: number;
+          affectedRequests: Array<{ requestId: string; iteration: number; evidenceIds: string[] }>;
+          evidenceIds: string[];
+        }>;
+      };
+    };
+
+    expect(result.data.clusters).toHaveLength(2);
+    expect(result.data.clusters[0]).toMatchObject({
+      category: 'auth',
+      failureCount: 2,
+      affectedRequests: [
+        { requestId: 'login', iteration: 1, evidenceIds: [expect.any(String)] },
+        { requestId: 'login', iteration: 2, evidenceIds: [expect.any(String)] },
+      ],
+    });
+    expect(result.data.clusters[0].evidenceIds).toHaveLength(2);
   });
 });

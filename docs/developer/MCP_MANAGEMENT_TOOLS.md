@@ -1478,6 +1478,19 @@ Tier 5 — Agentic AI + gap-closure (added v0.6)
   generate_scenarios, heal_assertions, apply_assertion_repair, generate_iteration_data
 ```
 
+### `diagnose_run`
+
+Call `diagnose_run({ runId })` after an async run completes to get a deterministic
+diagnosis without requiring an AI provider. The result preserves per-request
+`diagnoses` and adds `clusters`, grouped by category and reason code. Each
+cluster includes a conservative confidence, failure count, affected request
+iterations, evidence IDs, and a suggested next action. Clusters are ordered by
+failure count, then category and reason code. Evidence IDs point to the bounded
+`evidence` page in the same result; when the page is truncated, `nextActions`
+points to `get_failed_requests` for the remaining failures. Clustering groups
+matching signals; it does not infer causal relationships between different
+failure categories.
+
 `heal_assertions` is read-only. With `draft:true`, a valid repair returns a
 one-hour `proposalId` and `proposalHash`, bound to the exact current script,
 target request, and proposed script. Show the script diff and evidence, then
