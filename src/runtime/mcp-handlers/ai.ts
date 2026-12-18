@@ -1204,6 +1204,16 @@ export const aiHandlers: McpToolHandler[] = [
                   proposedScript,
                 })
               : undefined;
+            if (storedProposal && services.assertionRepairAuditLog) {
+              await services.assertionRepairAuditLog.append({
+                type: 'proposal_created',
+                proposalId: storedProposal.id,
+                proposalHash: storedProposal.proposalHash,
+                collectionId: col.id,
+                requestId: req.id,
+                ...(runIdArg ? { sourceRunId: runIdArg } : {}),
+              });
+            }
             repairDraft = {
               preview: proposal.preview,
               confidence: proposal.confidence,

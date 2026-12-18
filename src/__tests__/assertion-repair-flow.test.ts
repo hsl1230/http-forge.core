@@ -30,6 +30,7 @@ function createWorld(method = 'GET', hostApproval = true) {
   let currentScript = BASE_SCRIPT;
   let writes = 0;
   let executions = 0;
+  const auditEvents: Array<{ type: string; verificationStatus?: string }> = [];
   const runStore = new McpRunStore();
   const proposal = runStore.createAssertionRepairProposal({
     collectionId: collection.id,
@@ -49,6 +50,9 @@ function createWorld(method = 'GET', hostApproval = true) {
       },
     } as unknown as McpDispatchServices['collection'],
     assertionRepairApproval: async () => hostApproval,
+    assertionRepairAuditLog: {
+      append: async (event: { type: string; verificationStatus?: string }) => { auditEvents.push(event); },
+    },
     testSuite: {} as McpDispatchServices['testSuite'],
     environmentConfig: {} as McpDispatchServices['environmentConfig'],
   };
@@ -81,6 +85,7 @@ function createWorld(method = 'GET', hostApproval = true) {
     get currentScript() { return currentScript; },
     get writes() { return writes; },
     get executions() { return executions; },
+    auditEvents,
   };
 }
 
@@ -114,6 +119,7 @@ describe('approved assertion repair flow', () => {
     expect(world.writes).toBe(0);
     expect(world.executions).toBe(0);
     expect(world.currentScript).toBe(BASE_SCRIPT);
+    expect(world.auditEvents.map((event) => event.type)).toEqual(['apply_rejected']);
   });
 
   it('blocks application when the MCP host has no trusted approval provider', async () => {
@@ -169,6 +175,10 @@ describe('approved assertion repair flow', () => {
       } },
     });
     expect(result.data.verification.recordedAt).toBeGreaterThan(0);
+    expect(world.auditEvents).toEqual([
+      expect.objectContaining({ type: 'apply_authorized' }),
+      expect.objectContaining({ type: 'apply_completed', verificationStatus: 'verified' }),
+    ]);
     await expect(handler.handle(world.context(applyArgs(world, { environment: 'Local QA' })))).rejects.toThrow('already been applied');
   });
 

@@ -21,6 +21,7 @@ import {
 } from './mcp-dispatcher';
 import { buildPromptResult, MCP_PROMPTS } from './mcp-prompts';
 import { McpRunStore } from './mcp-run-store';
+import { FileAssertionRepairAuditLog } from './mcp-audit-log';
 import { buildMcpToolList, decodeCursor, encodeCursor, type McpTool } from './mcp-tool-builder';
 import { parseMcpToolName, resolveFolderToken, resolveToken } from './mcp-tool-name';
 import { GENERIC_TOOL_NAMES, type GenericToolName } from './mcp-tool-schemas';
@@ -514,6 +515,7 @@ async function dispatchTool(
           testSuite: container.testSuite,
           environmentConfig: container.environmentConfig,
           workspaceFolder,
+          assertionRepairAuditLog: new FileAssertionRepairAuditLog(workspaceFolder),
           ...(aiProvider ? { aiProvider } : {}),
         },
         instance.runStore,

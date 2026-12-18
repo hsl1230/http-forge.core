@@ -53,9 +53,27 @@ export const assertionRepairHandlers: McpToolHandler[] = [{
       baseScript: currentScript,
       proposedScript: typeof validation.normalized === 'string' ? validation.normalized : proposal.proposedScript,
     });
-    if (!approvedByHost) throw badRequest('Assertion repair was not approved in the host prompt');
+    if (!approvedByHost) {
+      await services.assertionRepairAuditLog?.append({
+        type: 'apply_rejected', proposalId, proposalHash,
+        collectionId: collection.id, requestId: request.id,
+        ...(proposal.runId ? { sourceRunId: proposal.runId } : {}),
+      });
+      throw badRequest('Assertion repair was not approved in the host prompt');
+    }
     if (!runStore.claimAssertionRepairProposal(proposalId)) {
       throw badRequest('Assertion repair proposal is already being applied or has already been applied');
+    }
+
+    try {
+      await services.assertionRepairAuditLog?.append({
+        type: 'apply_authorized', proposalId, proposalHash,
+        collectionId: collection.id, requestId: request.id,
+        ...(proposal.runId ? { sourceRunId: proposal.runId } : {}),
+      });
+    } catch (error) {
+      runStore.releaseAssertionRepairProposal(proposalId);
+      throw error;
     }
 
     let saved: boolean;
@@ -132,6 +150,13 @@ export const assertionRepairHandlers: McpToolHandler[] = [{
       }
       runStore.updateAssertionRepairVerification(proposalId, verification);
     }
+
+    await services.assertionRepairAuditLog?.append({
+      type: 'apply_completed', proposalId, proposalHash,
+      collectionId: collection.id, requestId: request.id,
+      ...(proposal.runId ? { sourceRunId: proposal.runId } : {}),
+      verificationStatus: verification.status,
+    });
 
     return createMcpResultEnvelope({
       summary: `Assertion repair applied; verification is ${verification.status}.`,

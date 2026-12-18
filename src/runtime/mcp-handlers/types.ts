@@ -10,6 +10,21 @@ import type { Collection } from '../../types/collection';
 import type { McpRunStore } from '../mcp-run-store';
 import type { GenericToolName } from '../mcp-tool-schemas';
 
+export type AssertionRepairAuditEvent = {
+  type: 'proposal_created' | 'apply_authorized' | 'apply_rejected' | 'apply_completed';
+  proposalId: string;
+  proposalHash: string;
+  collectionId: string;
+  requestId: string;
+  sourceRunId?: string;
+  verificationStatus?: 'verified' | 'unresolved' | 'inconclusive';
+};
+
+/** Append-only metadata sink for assertion repair lifecycle events. */
+export interface IAssertionRepairAuditLog {
+  append(event: AssertionRepairAuditEvent): Promise<void>;
+}
+
 /** Services injected into every tool handler. */
 export interface McpDispatchServices {
   collection: import('../../types/collection').ICollectionService;
@@ -36,6 +51,8 @@ export interface McpDispatchServices {
     baseScript: string;
     proposedScript: string;
   }) => Promise<boolean>;
+  /** Optional persistent audit sink; events contain identifiers and hashes only. */
+  assertionRepairAuditLog?: IAssertionRepairAuditLog;
 }
 
 /**
