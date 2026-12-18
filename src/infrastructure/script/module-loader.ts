@@ -5,7 +5,7 @@
  * 
  * Provides consistent module loading behavior across all packages:
  * - VS Code Extension
- * - @http-forge/standalone  
+ * - @http-forge/cli (and previously @http-forge/standalone, now archived)
  * - @http-forge/playwright
  * 
  * All packages provide module paths, resulting in identical behavior.

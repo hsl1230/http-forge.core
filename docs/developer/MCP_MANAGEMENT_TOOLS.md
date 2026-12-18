@@ -1001,9 +1001,10 @@ from `execution-only` mode like the other discovery tools.
 
 Architect a whole REST API from a plain-English intent (Phase 4 / Layer 8). The AI designs an
 OpenAPI 3.0 spec, it is imported as a new collection, and the package is generated — test suite,
-runnable `.flow.js`, discovered workflow chains, markdown docs, and a round-trip OpenAPI export,
+legacy `.flow.js` artifact, discovered workflow chains, markdown docs, and a round-trip OpenAPI export,
 all tagged `ai_generated:true`. By default only the collection is persisted; `apply:true` persists
-the suite and writes byproducts.
+the suite and writes byproducts. The `http-forge.flow` standalone runner is archived; `.suite.json`
+executed by the suite runner (`http-forge run` / extension / MCP) is the supported runnable format.
 
 **Input**
 ```json

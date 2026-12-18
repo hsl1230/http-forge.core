@@ -3,7 +3,7 @@
  *
  * "I need a shopping cart" → a complete, reviewable API package in one flow:
  *   intent → AI-designed OpenAPI spec → imported collection → endpoints →
- *   test suite + .flow.js + workflow chains + markdown docs + round-trip
+ *   test suite + legacy .flow.js + workflow chains + markdown docs + round-trip
  *   OpenAPI export. Everything is tagged `ai_generated: true` so the Phase 2b
  *   drift machinery treats it as regenerable content.
  *
@@ -55,7 +55,7 @@ export interface ApiArchitectResult {
   endpoints: DiscoveredApi[];
   /** Test suite with one request node per endpoint. */
   suite: TestSuite;
-  /** Runnable `.flow.js` source string. */
+  /** Legacy `.flow.js` source string (the standalone flow runner is archived). */
   flow: string;
   /** Discovered workflow chains (auth / CRUD) over the designed surface. */
   workflows: WorkflowChain[];
@@ -243,7 +243,7 @@ export function renderArchitectDocs(
   lines.push(`## Generated artifacts`);
   lines.push('');
   lines.push(`- \`${collectionName}.suite.json\` — one request node per endpoint`);
-  lines.push(`- \`${collectionName}.flow.js\` — runnable flow`);
+  lines.push(`- \`${collectionName}.flow.js\` — legacy flow artifact (standalone runner archived)`);
   lines.push(`- OpenAPI document — round-trip export of the collection`);
   lines.push('');
   lines.push('*ai_generated: true*');
