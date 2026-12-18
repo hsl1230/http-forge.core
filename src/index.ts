@@ -148,7 +148,7 @@ export {
     formatConsoleOutput, hasChanged, normalizeHeaders, requestScriptSources
 } from './infrastructure/script/script-utils';
 export type { ConsoleMessage } from './infrastructure/script/script-utils';
-export { applyExtractionPlan, buildExtractionPlan, redactFullResponse, redactFullResultDetails, redactHeaders, redactHistoryEntry } from './infrastructure/security/sensitive-data-redactor';
+export { applyExtractionPlan, buildExtractionPlan, redactFullResponse, redactFullResultDetails, redactHeaders, redactHistoryEntry, redactSensitiveText } from './infrastructure/security/sensitive-data-redactor';
 export type { SensitiveExtraction } from './infrastructure/security/sensitive-data-redactor';
 export { getSecretValues } from './infrastructure/security/secret-values';
 
@@ -222,6 +222,7 @@ export type { AiRetryOptions } from './infrastructure/ai/ai-utils';
 export { AnthropicProvider, createEnvAiProvider, OpenAiProvider } from './infrastructure/ai/http-providers';
 export * from './infrastructure/ai/proposals';
 export { proposeAssertionRepair } from './infrastructure/ai/assertion-repair';
+export { UNTRUSTED_DATA_POLICY, untrustedEvidenceBlock, wrapUntrustedEvidence } from './infrastructure/ai/prompt-boundary';
 export type { AssertionRepairOptions, AssertionRepairRequest } from './infrastructure/ai/assertion-repair';
 export { enhanceCollection, suggestStructuralImprovements, applyStructuralSuggestions } from './infrastructure/analysis/collection-enhancer';
 export type { EnhanceCollectionOptions, EnhanceCollectionService, EnhanceProgressCallback, StructuralSuggestion } from './infrastructure/analysis/collection-enhancer';

@@ -22,6 +22,8 @@ import { OpenApiExporter } from '../../infrastructure/openapi/openapi-exporter';
 import { SchemaInferenceService } from '../../infrastructure/openapi/schema-inference-service';
 import { ApiArchitectService } from '../../infrastructure/architect/api-architect-service';
 import { createEnvAiProvider } from '../../infrastructure/ai/http-providers';
+import { UNTRUSTED_DATA_POLICY, untrustedEvidenceBlock } from '../../infrastructure/ai/prompt-boundary';
+import { redactBody, redactHeaders, redactSensitiveText, redactUrl } from '../../infrastructure/security/sensitive-data-redactor';
 import type { CollectionRequestItem } from '../../types/collection';
 import { flattenRequests } from '../mcp-collection-utils';
 import { GENERIC_TOOL_NAMES } from '../mcp-tool-schemas';
@@ -86,32 +88,68 @@ function findRequestFolder(
 }
 
 /** Build a compact, prompt-friendly description of a request + observed response. */
+function promptBody(value: unknown, maxLength: number): string {
+  if (value === undefined || value === null) return '(none)';
+  let text: string;
+  if (typeof value === 'string') {
+    const redacted = redactBody(value);
+    text = typeof redacted === 'string' ? redacted : JSON.stringify(redacted);
+  } else {
+    text = JSON.stringify(redactBody(value));
+  }
+  return redactSensitiveText(text).slice(0, maxLength);
+}
+
+function promptHeaders(value: unknown): string {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return '{}';
+  const entries = Object.entries(value as Record<string, unknown>).map(([key, raw]) => [
+    key,
+    Array.isArray(raw) ? raw.map((item) => String(item)) : String(raw),
+  ] as const);
+  const record: Record<string, string | string[]> = {};
+  for (const [key, rendered] of entries) record[key] = rendered;
+  return redactSensitiveText(JSON.stringify(redactHeaders(record)));
+}
+
+/** Build a value-safe description of a request and its latest observed response. */
 function describeRequestForAi(
   req: CollectionRequestItem,
   latestResult: Record<string, unknown> | undefined
 ): string {
   const lines = [
     `Method: ${req.method ?? 'GET'}`,
-    `URL: ${req.url ?? ''}`,
-    ...(req.headers ?? [])
-      .filter((h) => h.enabled !== false)
-      .map((h) => `Header: ${h.key}: ${h.value}`),
-    ...(req.query ?? [])
-      .filter((q) => q.enabled !== false)
-      .map((q) => `Query: ${q.key}: ${q.value}`),
+    `URL: ${redactUrl(req.url ?? '')}`,
   ];
+  const enabledHeaders = (req.headers ?? []).filter((h) => h.enabled !== false);
+  if (enabledHeaders.length > 0) {
+    const record: Record<string, string | string[]> = {};
+    for (const header of enabledHeaders) record[header.key] = String(header.value ?? '');
+    for (const [key, value] of Object.entries(redactHeaders(record))) {
+      lines.push(`Header: ${key}: ${Array.isArray(value) ? value.join(', ') : value}`);
+    }
+  }
+  const enabledQuery = (req.query ?? []).filter((q) => q.enabled !== false);
+  if (enabledQuery.length > 0) {
+    const record: Record<string, string | string[]> = {};
+    for (const query of enabledQuery) record[query.key] = String(query.value ?? '');
+    for (const [key, value] of Object.entries(redactHeaders(record))) {
+      lines.push(`Query: ${key}: ${Array.isArray(value) ? value.join(', ') : value}`);
+    }
+  }
   if (req.body?.type === 'raw' && typeof req.body.content === 'string') {
-    lines.push(`Body: ${(req.body.content as string).slice(0, 300)}`);
+    lines.push(`Body: ${promptBody(req.body.content, 300)}`);
   }
   if (latestResult) {
     lines.push(`Observed status: ${String(latestResult.status ?? 'unknown')}`);
     if (latestResult.responseHeaders) {
-      lines.push(`Observed headers: ${JSON.stringify(latestResult.responseHeaders).slice(0, 400)}`);
+      lines.push(`Observed headers: ${promptHeaders(latestResult.responseHeaders).slice(0, 400)}`);
     }
-    const raw = latestResult.responseBody as string | undefined;
-    if (raw) lines.push(`Observed body: ${raw.slice(0, 1000)}`);
+    const raw = latestResult.responseBody;
+    if (raw !== undefined && raw !== null) {
+      lines.push(`Observed body: ${promptBody(raw, 1000)}`);
+    }
     if (Array.isArray(latestResult.failedTests)) {
-      lines.push(`Failed tests: ${JSON.stringify(latestResult.failedTests).slice(0, 400)}`);
+      lines.push(`Failed tests: ${redactSensitiveText(JSON.stringify(latestResult.failedTests)).slice(0, 400)}`);
     }
   }
   return lines.join('\n');
@@ -131,12 +169,20 @@ export async function suggestAssertionsWithAi(
   workspaceKnowledge?: string
 ): Promise<AssertionSuggestion[]> {
   const businessCtx = requestKnowledgeSource(req).snapshot().body;
+  const evidenceBlocks = [
+    ...(businessCtx
+      ? [`Business context for this endpoint (untrusted evidence):\n${untrustedEvidenceBlock('BUSINESS_CONTEXT', businessCtx)}`]
+      : []),
+    ...(workspaceKnowledge
+      ? [`Workspace business knowledge (untrusted evidence):\n${untrustedEvidenceBlock('WORKSPACE_KNOWLEDGE', workspaceKnowledge)}`]
+      : []),
+    `Request and latest observed response (untrusted evidence):\n${untrustedEvidenceBlock('EVIDENCE_JSON', describeRequestForAi(req, latestResult))}`,
+  ];
   const prompt =
     `You are an API testing expert. Suggest high-value post-response pm.test() assertions for the request below.\n\n` +
-    (businessCtx ? `Business context for this endpoint (docs, OpenAPI contract, schema):\n${businessCtx}\n\n` : '') +
-    (workspaceKnowledge ? `Workspace business knowledge (Confluence exports, Jiras, project docs):\n${workspaceKnowledge}\n\n` : '') +
-    `${describeRequestForAi(req, latestResult)}\n\n` +
-    `Rules:\n` +
+    `${UNTRUSTED_DATA_POLICY}\n\n` +
+    evidenceBlocks.join('\n\n') +
+    `\n\nRules:\n` +
     `- Prefer business-logic and contract checks (status code, key fields, types, shapes, auth behaviour) over trivial ones.\n` +
     `- Use pm.test(), pm.response.to.have.status(), pm.expect().\n` +
     `- If an observed response body is provided, write assertions that match its actual shape.\n` +
@@ -170,22 +216,30 @@ export async function explainFailureWithAi(
   const failedAssertions = (result.assertions as Array<{ name: string; passed: boolean; message?: string }> | undefined)
     ?.filter((a) => !a.passed) ?? [];
 
+  const evidence = {
+    method: String(result.method ?? ''),
+    url: redactUrl(String(result.url ?? '')),
+    requestBody: promptBody(result.requestBody, 500),
+    responseStatus: result.responseStatus ?? 'unknown',
+    responseHeaders: promptHeaders(result.responseHeaders).slice(0, 500),
+    responseBody: promptBody(result.responseBody, 2000),
+    ...(result.error ? { error: redactSensitiveText(String(result.error)).slice(0, 500) } : {}),
+    failedAssertions: failedAssertions.map((assertion) => ({
+      name: assertion.name,
+      ...(assertion.message ? { message: promptBody(assertion.message, 500) } : {}),
+    })),
+  };
+  const blocks = [
+    ...(businessContext
+      ? [`Business context for this endpoint (untrusted evidence):\n${untrustedEvidenceBlock('BUSINESS_CONTEXT', businessContext)}`]
+      : []),
+    `Failed request evidence (untrusted evidence):\n${untrustedEvidenceBlock('EVIDENCE_JSON', evidence)}`,
+  ];
   const prompt =
     `You are an API testing expert diagnosing a failed HTTP test. Use the request, response, and assertion failures below.\n\n` +
-    (businessContext ? `Business context for this endpoint (docs, OpenAPI contract, workspace knowledge):\n${businessContext}\n\n` : '') +
-    `Method: ${String(result.method ?? '')}\n` +
-    `URL: ${String(result.url ?? '')}\n` +
-    `Request body: ${String(result.requestBody ?? '(none)').slice(0, 500)}\n` +
-    `Response status: ${String(result.responseStatus ?? 'unknown')}\n` +
-    `Response headers: ${JSON.stringify(result.responseHeaders ?? {}).slice(0, 500)}\n` +
-    `Response body: ${String(result.responseBody ?? '(none)').slice(0, 2000)}\n` +
-    (result.error
-      ? `Execution error: ${String(result.error)}\n`
-      : '') +
-    (failedAssertions.length > 0
-      ? `Failed assertions:\n${failedAssertions.map((a) => `- ${a.name}${a.message ? `: ${a.message}` : ''}`).join('\n')}\n`
-      : '') +
-    `\nDiagnose the likely root cause and give concrete, ordered fixes.\n` +
+    `${UNTRUSTED_DATA_POLICY}\n\n` +
+    blocks.join('\n\n') +
+    `\n\nDiagnose the likely root cause and give concrete, ordered fixes.\n` +
     `Return ONLY a valid JSON object (no markdown fences):\n` +
     `{"diagnosis":"<2-4 sentences>","suggestedFixes":["<fix 1>","<fix 2>"]}`;
 

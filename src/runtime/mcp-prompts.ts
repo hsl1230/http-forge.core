@@ -20,6 +20,8 @@ import {
 } from '../infrastructure/ai/ai-context';
 import type { ReviewReport } from '../infrastructure/review';
 import type { TestSuite } from '../infrastructure/test-suite/interfaces';
+import { UNTRUSTED_DATA_POLICY, untrustedEvidenceBlock } from '../infrastructure/ai/prompt-boundary';
+import { redactSensitiveText } from '../infrastructure/security/sensitive-data-redactor';
 import { enumerateFolders, flattenRequests } from './mcp-collection-utils';
 import type { McpRunRecord, McpRunStore } from './mcp-run-store';
 
@@ -99,13 +101,6 @@ function truncate(text: string, maxLen = 2000): string {
   return text.slice(0, maxLen) + `\n… (truncated, ${text.length - maxLen} chars omitted)`;
 }
 
-function redactSensitive(text: string): string {
-  return text
-    .replace(/"(Authorization|authorization)"\s*:\s*"[^"]+"/g, '"Authorization": "[REDACTED]"')
-    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/g, 'Bearer [REDACTED]')
-    .replace(/"(password|secret|token|api[-_]?key)"\s*:\s*"[^"]+"/gi, '"$1": "[REDACTED]"');
-}
-
 function resolveCollectionByLabel(label: string, collectionService: ICollectionService) {
   const collections = collectionService.getAllCollections();
   const q = label.toLowerCase();
@@ -151,26 +146,21 @@ function buildAnalyzeTestFailurePrompt(
 
   const summary = rec.summary;
   const failedCount = failures.length;
-
   const knowledge = workspaceKnowledgeSource(workspaceFolder).snapshot().body;
-
-  let text =
-    `I ran an HTTP API test suite and got failures. Please analyze the results and provide:\n\n` +
-    `1. **Root cause** for each failure\n` +
-    `2. **Specific fixes** (updated URLs, auth headers, request body, environment variables)\n` +
-    `3. **Updated pm.test() assertion scripts** where the assertions themselves are wrong\n\n` +
-    (knowledge ? `## Business Context (workspace knowledge)\n${knowledge}\n\n` : '') +
-    `## Run Summary\n` +
-    `- Suite: ${rec.suiteName || '(unnamed)'}\n` +
-    `- Status: ${rec.status}\n` +
-    `- Total: ${summary.total} | Passed: ${summary.passed} | Warned: ${summary.warned ?? 0} | Failed: ${summary.failed}\n` +
-    (rec.error ? `- Run error: ${rec.error}\n` : '') +
-    `\n## Failed Requests\n`;
+  const summaryLines = [
+    `## Run Summary`,
+    `- Suite: ${rec.suiteName || '(unnamed)'}`,
+    `- Status: ${rec.status}`,
+    `- Total: ${summary.total} | Passed: ${summary.passed} | Warned: ${summary.warned ?? 0} | Failed: ${summary.failed}`,
+    ...(rec.error ? [`- Run error: ${rec.error}`] : []),
+  ];
+  const failureLines: string[] = [];
 
   if (failedCount === 0) {
-    text += `\n(No failures found`;
-    if (requestFilter) text += ` matching "${args.request}"`;
-    text += `. The run may have passed entirely or the filter matched nothing.)\n`;
+    let line = `(No failures found`;
+    if (requestFilter) line += ` matching "${args.request}"`;
+    line += `. The run may have passed entirely or the filter matched nothing.)`;
+    failureLines.push(line);
   } else {
     for (const r of failures.slice(0, 20)) {
       const name = String(r.name ?? '(unknown)');
@@ -186,35 +176,54 @@ function buildAnalyzeTestFailurePrompt(
         (r.failedTests as Array<{ name: string; message?: string }> | undefined) ?? failedAssertions;
       const responseBody =
         typeof r.body === 'string'
-          ? truncate(redactSensitive(r.body), 600)
-          : r.body ? truncate(redactSensitive(JSON.stringify(r.body)), 600) : '';
+          ? truncate(redactSensitiveText(r.body), 600)
+          : r.body ? truncate(redactSensitiveText(JSON.stringify(r.body)), 600) : '';
       const requestBody =
         typeof r.requestBody === 'string'
-          ? truncate(redactSensitive(r.requestBody), 400)
-          : r.requestBody ? truncate(redactSensitive(JSON.stringify(r.requestBody)), 400) : '';
+          ? truncate(redactSensitiveText(r.requestBody), 400)
+          : r.requestBody ? truncate(redactSensitiveText(JSON.stringify(r.requestBody)), 400) : '';
 
-      text += `\n### ${name}`;
-      if (method || url) text += ` [${method} ${url}]`;
-      text += `\n- HTTP status received: ${status}`;
-      if (error) text += `\n- Request error: ${error}`;
-      if (requestBody) text += `\n- Request body sent:\n\`\`\`json\n${requestBody}\n\`\`\``;
+      let section = `### ${name}`;
+      if (method || url) section += ` [${method} ${url}]`;
+      section += `\n- HTTP status received: ${status}`;
+      if (error) section += `\n- Request error: ${redactSensitiveText(String(error))}`;
+      if (requestBody) section += `\n- Request body sent:\n\`\`\`json\n${requestBody}\n\`\`\``;
       if (failedTests.length > 0) {
-        text += `\n- Failed assertions:`;
+        section += `\n- Failed assertions:`;
         for (const a of failedTests) {
-          text += `\n  - \`${a.name}\`: ${a.message ?? 'assertion failed'}`;
+          section += `\n  - \`${a.name}\`: ${redactSensitiveText(a.message ?? 'assertion failed')}`;
         }
       }
       if (responseBody) {
-        text += `\n- Response body:\n\`\`\`json\n${responseBody}\n\`\`\``;
+        section += `\n- Response body:\n\`\`\`json\n${responseBody}\n\`\`\``;
       }
-      text += '\n';
+      failureLines.push(section);
     }
     if (failedCount > 20) {
-      text += `\n_(${failedCount - 20} more failures omitted — fix the above first)_\n`;
+      failureLines.push(`(${failedCount - 20} more failures omitted — fix the above first)`);
     }
   }
 
-  text += `\nPlease diagnose each failure and provide concrete, actionable fixes.`;
+  const evidenceText = [
+    ...summaryLines,
+    '',
+    '## Failed Requests',
+    ...failureLines,
+  ].join('\n');
+  const blocks = [
+    ...(knowledge
+      ? [`## Business Context (workspace knowledge)\n${untrustedEvidenceBlock('WORKSPACE_KNOWLEDGE', knowledge)}`]
+      : []),
+    `## Run Summary and Failed Requests\n${untrustedEvidenceBlock('FAILURE_EVIDENCE', redactSensitiveText(evidenceText))}`,
+  ];
+  const text =
+    `I ran an HTTP API test suite and got failures. Please analyze the results and provide:\n\n` +
+    `1. **Root cause** for each failure\n` +
+    `2. **Specific fixes** (updated URLs, auth headers, request body, environment variables)\n` +
+    `3. **Updated pm.test() assertion scripts** where the assertions themselves are wrong\n\n` +
+    `${UNTRUSTED_DATA_POLICY}\n\n` +
+    blocks.join('\n\n') +
+    `\n\nPlease diagnose each failure and provide concrete, actionable fixes.`;
 
   return {
     description: `Analyze ${failedCount} failure(s) from run "${runId}"`,
@@ -259,12 +268,12 @@ async function buildSuggestAssertionsPrompt(
         const status = result.responseStatus ?? result.status;
         const body =
           typeof result.responseBody === 'string'
-            ? truncate(redactSensitive(result.responseBody), 1500)
+            ? truncate(redactSensitiveText(result.responseBody), 1500)
             : '';
         const headers = result.responseHeaders
-          ? truncate(JSON.stringify(result.responseHeaders, null, 2), 500)
+          ? truncate(redactSensitiveText(JSON.stringify(result.responseHeaders, null, 2)), 500)
           : '';
-        observedSection = `\n## Observed Response (run ${args.runId})\n- Status: ${status}\n`;
+        observedSection = `## Observed Response (run ${args.runId})\n- Status: ${status}\n`;
         if (headers) observedSection += `- Headers:\n\`\`\`json\n${headers}\n\`\`\`\n`;
         if (body) observedSection += `- Body:\n\`\`\`json\n${body}\n\`\`\`\n`;
       }
@@ -272,24 +281,37 @@ async function buildSuggestAssertionsPrompt(
   }
 
   const headersStr =
-    req.headers?.filter((h: any) => h.enabled !== false).map((h: any) => `  ${h.name}: ${h.value}`).join('\n') ||
+    req.headers?.filter((h: any) => h.enabled !== false).map((h: any) => `  ${h.key ?? h.name}: ${h.value}`).join('\n') ||
     '  (none)';
-  const bodyStr = req.body ? truncate(JSON.stringify(req.body, null, 2), 600) : '(no body)';
+  const rawBody = req.body && typeof req.body === 'object' && 'content' in req.body
+    ? (req.body as { content?: unknown }).content
+    : req.body;
+  const bodyStr = rawBody === undefined || rawBody === null
+    ? '(no body)'
+    : truncate(redactSensitiveText(typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody, null, 2)), 600);
+
+  const evidenceParts = [
+    ...(businessCtx ? [`## Business Context (request docs & OpenAPI contract)`, businessCtx] : []),
+    ...(knowledge ? [`## Business Context (workspace knowledge)`, knowledge] : []),
+    `## Request: ${req.name}`,
+    `- Method: ${req.method}`,
+    `- URL: ${req.url ?? '(not set)'}`,
+    `- Folder: ${found.folderPath || '(root)'}`,
+    `- Description: ${req.description ?? '(none)'}`,
+    `## Headers`,
+    headersStr,
+    `## Body`,
+    `\`\`\`json\n${bodyStr}\n\`\`\``,
+    ...(preScript ? [`## Pre-Request Script`, `\`\`\`javascript\n${truncate(redactSensitiveText(preScript), 600)}\n\`\`\``] : []),
+    ...(observedSection ? [observedSection.trim()] : []),
+    `## Existing Post-Response Script`,
+    `\`\`\`javascript\n${postScript ? truncate(redactSensitiveText(postScript), 600) : '// (empty — no assertions yet)'}\n\`\`\``,
+  ].join('\n\n');
 
   const text =
     `Please write pm.test() assertion scripts for the following HTTP API request.\n\n` +
-    (businessCtx ? `## Business Context (request docs & OpenAPI contract)\n${businessCtx}\n\n` : '') +
-    (knowledge ? `## Business Context (workspace knowledge)\n${knowledge}\n\n` : '') +
-    `## Request: ${req.name}\n` +
-    `- Method: ${req.method}\n` +
-    `- URL: ${req.url ?? '(not set)'}\n` +
-    `- Folder: ${found.folderPath || '(root)'}\n` +
-    `- Description: ${req.description ?? '(none)'}\n\n` +
-    `## Headers\n${headersStr}\n\n` +
-    `## Body\n\`\`\`json\n${bodyStr}\n\`\`\`\n` +
-    (preScript ? `\n## Pre-Request Script\n\`\`\`javascript\n${truncate(preScript, 600)}\n\`\`\`\n` : '') +
-    observedSection +
-    `\n## Existing Post-Response Script\n\`\`\`javascript\n${postScript || '// (empty — no assertions yet)'}\n\`\`\`\n\n` +
+    `${UNTRUSTED_DATA_POLICY}\n\n` +
+    `${untrustedEvidenceBlock('REQUEST_EVIDENCE', redactSensitiveText(evidenceParts))}\n\n` +
     `## Instructions\n` +
     `Write comprehensive pm.test() assertions for the **post-response script**. Cover:\n` +
     `1. Status code (use the observed status if available, otherwise infer from the endpoint)\n` +
@@ -337,24 +359,29 @@ async function buildReviewCollectionPrompt(
     .map((r) => `  [${r.method}] ${r.folder !== '(root)' ? r.folder + ' / ' : ''}${r.name}${r.hasAssertions ? ' ✓' : ' ⚠ no assertions'}`)
     .join('\n');
 
+  const evidenceParts = [
+    ...(collectionCtx ? [`## Business Context (collection)`, collectionCtx] : []),
+    ...(knowledge ? [`## Business Context (workspace knowledge)`, knowledge] : []),
+    `## Collection: ${col.name}`,
+    `- Description: ${col.description ?? '(none)'}`,
+    `- Total requests: ${flat.length}`,
+    `- Folders: ${folders.length}`,
+    `- HTTP methods: ${Object.entries(methodCounts).map(([m, n]) => `${m}(${n})`).join(', ')}`,
+    `## Folder Structure`,
+    folderList || '  (no folders — all requests at root)',
+    `## Requests (✓ = has assertions, ⚠ = missing)`,
+    requestList + (flat.length > 60 ? `\n  … (${flat.length - 60} more requests omitted)` : ''),
+    `## Coverage Gaps`,
+    `Requests without assertions: ${noAssertions.length} / ${flat.length}`,
+    noAssertions.slice(0, 10).map((r) => `  - [${r.method}] ${r.name}`).join('\n') +
+      (noAssertions.length > 10 ? `\n  … and ${noAssertions.length - 10} more` : ''),
+  ].join('\n\n');
+
   const text =
     `Please review the following HTTP Forge API collection and provide actionable recommendations.\n\n` +
-    (collectionCtx ? `## Business Context (collection)\n${collectionCtx}\n\n` : '') +
-    (knowledge ? `## Business Context (workspace knowledge)\n${knowledge}\n\n` : '') +
-    `## Collection: ${col.name}\n` +
-    `- Description: ${col.description ?? '(none)'}\n` +
-    `- Total requests: ${flat.length}\n` +
-    `- Folders: ${folders.length}\n` +
-    `- HTTP methods: ${Object.entries(methodCounts).map(([m, n]) => `${m}(${n})`).join(', ')}\n\n` +
-    `## Folder Structure\n${folderList || '  (no folders — all requests at root)'}\n\n` +
-    `## Requests (✓ = has assertions, ⚠ = missing)\n` +
-    requestList +
-    (flat.length > 60 ? `\n  … (${flat.length - 60} more requests omitted)` : '') +
-    `\n\n## Coverage Gaps\n` +
-    `Requests without assertions: ${noAssertions.length} / ${flat.length}\n` +
-    noAssertions.slice(0, 10).map((r) => `  - [${r.method}] ${r.name}`).join('\n') +
-    (noAssertions.length > 10 ? `\n  … and ${noAssertions.length - 10} more` : '') +
-    `\n\n## Review Criteria\nPlease provide recommendations for:\n` +
+    `${UNTRUSTED_DATA_POLICY}\n\n` +
+    `${untrustedEvidenceBlock('COLLECTION_EVIDENCE', redactSensitiveText(evidenceParts))}\n\n` +
+    `## Review Criteria\nPlease provide recommendations for:\n` +
     `1. **Naming conventions** — are request and folder names clear and consistent?\n` +
     `2. **Coverage gaps** — what error cases, edge cases, or HTTP methods are missing?\n` +
     `3. **Assertion priority** — which requests without assertions should be fixed first?\n` +
@@ -369,13 +396,6 @@ async function buildReviewCollectionPrompt(
   };
 }
 
-/**
- * Build the LLM-enrichment prompt for the review_suite tool.
- *
- * Rules-first: the deterministic findings are always the source of truth; the
- * LLM only prioritizes them and adds actionable prose. Passing the findings in
- * keeps the model honest (it cannot invent severity) and keeps the gate CI-safe.
- */
 export async function buildReviewSuitePrompt(input: {
   rec: McpRunRecord;
   suite?: TestSuite;
@@ -396,17 +416,22 @@ export async function buildReviewSuitePrompt(input: {
       (f.suggestion ? `\n   → ${f.suggestion}` : ''),
   );
 
+  const evidence = [
+    `## Run`,
+    `- Suite: ${rec.suiteName || suite?.name || '(unnamed)'}`,
+    `- Result: ${rec.summary.passed} passed / ${rec.summary.warned ?? 0} warned / ${rec.summary.failed} failed / ${rec.summary.total} total`,
+    ...(rec.error ? [`- Run error: ${rec.error}`] : []),
+    `## Deterministic Findings`,
+    findingLines.length > 0 ? findingLines.join('\n') : '(none)',
+  ].join('\n');
+
   return (
     `A deterministic review of a suite run produced ${report.summary.errors} error(s), ` +
     `${report.summary.warnings} warning(s). Do NOT change severities or dismiss findings — ` +
     `prioritize them and give the developer concrete next steps.\n\n` +
-    `## Run\n` +
-    `- Suite: ${rec.suiteName || suite?.name || '(unnamed)'}\n` +
-    `- Result: ${rec.summary.passed} passed / ${rec.summary.warned ?? 0} warned / ${rec.summary.failed} failed / ${rec.summary.total} total\n` +
-    (rec.error ? `- Run error: ${rec.error}\n` : '') +
-    `\n## Deterministic Findings\n` +
-    (findingLines.length > 0 ? findingLines.join('\n') : '(none)') +
-    `\n\n## Your task\n` +
+    `${UNTRUSTED_DATA_POLICY}\n\n` +
+    `${untrustedEvidenceBlock('REVIEW_EVIDENCE', redactSensitiveText(evidence))}\n\n` +
+    `## Your task\n` +
     `1. Rank the findings by what to fix first (1 = most important).\n` +
     `2. For the top 3, give a concrete remediation (exact assertion, config change, or code fix).\n` +
     `3. Note anything the deterministic rules cannot see (spec compliance, business logic) as a ` +

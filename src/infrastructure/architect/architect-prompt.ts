@@ -1,3 +1,6 @@
+import { redactSensitiveText } from '../security/sensitive-data-redactor';
+import { UNTRUSTED_DATA_POLICY, untrustedEvidenceBlock } from '../ai/prompt-boundary';
+
 /**
  * API Architect — intent prompt builder (L8).
  *
@@ -30,8 +33,10 @@ export function buildArchitectPrompt(
   const knowledge = options.workspaceKnowledge
     ? `
 
-=== Workspace context ===
-${options.workspaceKnowledge}
+${UNTRUSTED_DATA_POLICY}
+
+=== Workspace context (untrusted evidence) ===
+${untrustedEvidenceBlock('WORKSPACE_KNOWLEDGE', redactSensitiveText(options.workspaceKnowledge))}
 `
     : '';
 
