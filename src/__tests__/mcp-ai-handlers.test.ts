@@ -156,13 +156,23 @@ describe('MCP AI handlers — heal_assertions', () => {
 
         const result = await handler.handle(ctx) as {
             task: {
-                repairDraft?: { valid?: boolean; script?: string; warnings?: string[] };
+                repairDraft?: {
+                    valid?: boolean;
+                    script?: string;
+                    warnings?: string[];
+                    proposalId?: string;
+                    proposalHash?: string;
+                    approvalRequired?: boolean;
+                };
                 instructions: string[];
             };
         };
         expect(result.task.repairDraft?.valid).toBe(true);
         expect(result.task.repairDraft?.script).toContain('status is 200');
         expect(result.task.repairDraft?.warnings?.join(' ')).toContain('observed 200');
+        expect(result.task.repairDraft?.proposalId).toBeTruthy();
+        expect(result.task.repairDraft?.proposalHash).toMatch(/^[a-f0-9]{64}$/);
+        expect(result.task.repairDraft?.approvalRequired).toBe(true);
         expect(prompt).toContain('Observed response: 200');
         expect(prompt).toContain('{"id":7,"name":"Ada"}');
         expect(result.task.instructions.join(' ')).toContain('explicit user approval');

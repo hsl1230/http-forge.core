@@ -1437,7 +1437,7 @@ The complete `GENERIC_TOOL_NAMES` map now includes 5 tiers:
 Tier 1 — Inspection & execution (original)
   list_collections, list_folders, list_requests, search_requests,
   get_environment, set_variable,
-  get_run_status, get_run_summary, get_failed_requests, get_request_result, cancel_run,
+  get_run_status, get_run_summary, get_failed_requests, get_request_result, diagnose_run, cancel_run,
   run_request, run_folder, run_collection, run_suite
 
 Tier 2 — Collection & suite management (added in v0.5)
@@ -1475,8 +1475,17 @@ Tier 5 — Agentic AI + gap-closure (added v0.6)
   list_skills, get_skill,
   analyze_coverage, ai_analyze_coverage,
   generate_request_from_intent, validate_against_spec,
-  generate_scenarios, heal_assertions, generate_iteration_data
+  generate_scenarios, heal_assertions, apply_assertion_repair, generate_iteration_data
 ```
+
+`heal_assertions` is read-only. With `draft:true`, a valid repair returns a
+one-hour `proposalId` and `proposalHash`, bound to the exact current script,
+target request, and proposed script. Show the script diff and evidence, then
+wait for explicit user approval before calling `apply_assertion_repair` with
+those exact identifiers and `approved:true`. A changed current script or
+proposal hash is rejected. Verification runs only `GET`, `HEAD`, or `OPTIONS`
+requests and requires an explicit environment; all other cases are reported as
+inconclusive without a network request.
 
 > `suggest_structural_improvements` emits actionable suggestions (`rename`, `duplicate`,
 > `merge`, `move`, `reorder`, `remove`) and `apply_structural_improvements` applies them,

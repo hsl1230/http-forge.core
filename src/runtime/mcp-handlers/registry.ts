@@ -11,6 +11,7 @@ import { aiHandlers } from './ai';
 import { collectionHandlers } from './collection';
 import { documentationHandlers } from './documentation';
 import { runDiagnosisHandlers } from './run-diagnosis';
+import { assertionRepairHandlers } from './assertion-repair';
 import { discoveryHandlers } from './discovery';
 import { environmentHandlers } from './environment';
 import { environmentManagementHandlers } from './environment-management';
@@ -29,6 +30,7 @@ const ALL_HANDLERS: McpToolHandler[] = [
   ...environmentHandlers,
   ...runStatusHandlers,
   ...runDiagnosisHandlers,
+  ...assertionRepairHandlers,
   ...executionHandlers,
   ...collectionHandlers,
   ...requestHandlers,

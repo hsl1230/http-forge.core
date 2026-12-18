@@ -102,5 +102,6 @@ export const GENERIC_TOOL_NAMES = {
   validateAgainstSpec: 'validate_against_spec',
   generateScenarios: 'generate_scenarios',
   healAssertions: 'heal_assertions',
+  applyAssertionRepair: 'apply_assertion_repair',
   generateIterationData: 'generate_iteration_data',
 } as const;

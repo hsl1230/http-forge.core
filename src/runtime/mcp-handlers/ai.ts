@@ -1181,6 +1181,19 @@ export const aiHandlers: McpToolHandler[] = [
               failedAssertions: failedTests,
               businessContext,
             });
+            const proposedScript = proposal.validation.valid
+              ? proposal.validation.normalized ?? proposal.artifact
+              : undefined;
+            const storedProposal = typeof proposedScript === 'string'
+              ? runStore.createAssertionRepairProposal({
+                  collectionId: col.id,
+                  requestId: req.id,
+                  requestName: req.name,
+                  ...(runIdArg ? { runId: runIdArg } : {}),
+                  baseScript: currentScript,
+                  proposedScript,
+                })
+              : undefined;
             repairDraft = {
               preview: proposal.preview,
               confidence: proposal.confidence,
@@ -1188,9 +1201,13 @@ export const aiHandlers: McpToolHandler[] = [
               valid: proposal.validation.valid,
               fatal: proposal.validation.fatal,
               warnings: proposal.warnings,
-              script: proposal.validation.valid
-                ? proposal.validation.normalized ?? proposal.artifact
-                : undefined,
+              script: proposedScript,
+              ...(storedProposal ? {
+                proposalId: storedProposal.id,
+                proposalHash: storedProposal.proposalHash,
+                status: 'pending-approval',
+                approvalRequired: true,
+              } : {}),
             };
           } catch (error) {
             repairDraft = { error: error instanceof Error ? error.message : String(error) };

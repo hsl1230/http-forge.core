@@ -482,12 +482,31 @@ export function buildAiTools(
           draft: {
             type: 'boolean',
             description:
-              'Optional: when true and an AI provider is configured, include a validated draft of the repaired script in task.repairDraft. The draft is still applied explicitly with set_request_script.',
+              'Optional: when true and an AI provider is configured, include a validated, approval-bound repair proposal. After showing the diff and receiving explicit user approval, apply it with apply_assertion_repair.',
           },
         },
         required: ['collection', 'request'],
       },
       annotations: { readOnlyHint: true },
+    },
+    {
+      name: `${prefix}${GENERIC_TOOL_NAMES.applyAssertionRepair}`,
+      description:
+        'Apply a previously previewed assertion repair after the user explicitly approves its exact proposal ID and hash. ' +
+        'Rejects stale scripts and altered previews. Verification runs only GET, HEAD, or OPTIONS requests, and only when an explicit environment is supplied; other cases are reported as inconclusive.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          collection: collectionEnum(true),
+          request: { type: 'string', description: 'Request name, slug, or id from the preview.' },
+          proposalId: { type: 'string', description: 'proposalId returned by heal_assertions.' },
+          proposalHash: { type: 'string', description: 'Exact proposalHash returned by heal_assertions.' },
+          approved: { type: 'boolean', description: 'Must be true only after the user approves this exact preview.' },
+          environment: { type: 'string', description: 'Explicit environment for safe-method verification. Omit to apply after approval without making a network request; verification is then inconclusive.' },
+        },
+        required: ['collection', 'request', 'proposalId', 'proposalHash', 'approved'],
+      },
+      annotations: { idempotentHint: false, openWorldHint: true },
     },
 
     // generate_iteration_data — agentic test data generation

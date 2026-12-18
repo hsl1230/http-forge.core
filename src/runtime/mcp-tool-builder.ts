@@ -91,6 +91,7 @@ const DISCOVERY_AND_MANAGEMENT_TOOL_SUFFIXES: string[] = [
   'create_collection', 'rename_collection', 'delete_collection', 'duplicate_collection',
   'create_folder', 'delete_folder',
   'create_request', 'update_request', 'delete_request', 'set_request_script',
+  'apply_assertion_repair',
   'reorder_collection_items',
   // Suite structure management (file-editable)
   'create_suite', 'update_suite_config',

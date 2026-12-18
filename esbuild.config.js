@@ -95,9 +95,9 @@ const external = [
 // Raised to 874 KB (2026-12) for HAR capture matching/import: API-only
 // resource classification, existing-request template matching, host-matching
 // environment resolution/creation, and history recording (~7 KB minified).
-// Raised to 888 KB (2026-12) to include the shared, bounded run-evidence
-// projection used by diagnose_run (~3 KB minified) with measured build headroom.
-const SIZE_BUDGET_BYTES = 888 * 1024;
+// Raised to 894 KB (2026-12) for the approved assertion repair and safe
+// verification MCP path, proposal state, and bounded diagnostics (~6 KB).
+const SIZE_BUDGET_BYTES = 894 * 1024;
 
 async function build() {
   const commonConfig = {
