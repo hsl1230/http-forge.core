@@ -98,7 +98,8 @@ const external = [
 // Raised to 894 KB (2026-12) for the approved assertion repair and safe
 // verification MCP path, proposal state, and bounded diagnostics (~6 KB).
 // Raised to 897 KB (2026-12) for optional value-safe run-diagnosis narratives.
-const SIZE_BUDGET_BYTES = 897 * 1024;
+// Raised to 900 KB (2026-12) for shared diagnosis and MCP protocol negotiation.
+const SIZE_BUDGET_BYTES = 900 * 1024;
 
 async function build() {
   const commonConfig = {

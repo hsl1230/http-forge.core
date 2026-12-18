@@ -1,6 +1,7 @@
 /** Deterministic, bounded diagnosis for failures retained by an async MCP run. */
 
-import { classifyRunFailures, type RunDiagnosticResult, type RunFailureClassification } from '../../infrastructure/analysis/run-diagnostics';
+import { classifyRunFailures, type RunDiagnosticResult } from '../../infrastructure/analysis/run-diagnostics';
+import { buildRunFailureClusters, getRunFailureNextAction } from '../../infrastructure/analysis/run-failure-clusters';
 import { createRunDiagnosisNarrative } from '../../infrastructure/analysis/run-diagnosis-narrative';
 import {
   buildRunFailureEvidencePage,
@@ -19,17 +20,6 @@ function clipOutputText(value: string, limit: number): string {
 interface RunFailureRecord extends RunFailureEvidenceInput {
   error?: string;
 }
-
-const NEXT_ACTION: Record<RunFailureClassification['category'], string> = {
-  environment: 'Check environment selection and resolve the referenced request variables.',
-  transport: 'Check the target host, port, TLS configuration, and network reachability.',
-  auth: 'Check the credential source, token scope, and authorization policy.',
-  contract: 'Compare the response with the API contract and update the request or contract as appropriate.',
-  assertion: 'Inspect the failed test expectations against the intended API behavior.',
-  server: 'Inspect the service logs and server-side error path for this response.',
-  transient: 'Retry with backoff and check service or gateway availability.',
-  unknown: 'Inspect the referenced failure fields and gather more evidence before changing the request.',
-};
 
 function toFailureRecord(value: object): RunFailureRecord | undefined {
   const result = value as Record<string, unknown>;
@@ -83,53 +73,6 @@ function toDiagnosticInput(result: RunFailureRecord): RunDiagnosticResult {
   };
 }
 
-function confidenceRank(confidence: RunFailureClassification['confidence']): number {
-  return confidence === 'high' ? 3 : confidence === 'medium' ? 2 : 1;
-}
-
-function buildFailureClusters(
-  classifications: RunFailureClassification[],
-  evidenceIdByRequest: Map<string, string>,
-) {
-  const groups = new Map<string, RunFailureClassification[]>();
-  for (const classification of classifications) {
-    const key = `${classification.category}\u0000${classification.reasonCode}`;
-    const group = groups.get(key) ?? [];
-    group.push(classification);
-    groups.set(key, group);
-  }
-
-  return [...groups.values()]
-    .map((members) => {
-      const first = members[0];
-      const affectedRequests = members.map((member) => ({
-        requestId: clipOutputText(member.requestId, 128),
-        requestName: clipOutputText(member.requestName, 160),
-        iteration: member.iteration,
-        evidenceIds: [evidenceIdByRequest.get(`${member.requestId}\u0000${member.iteration}`)]
-          .filter((id): id is string => Boolean(id)),
-      }));
-      const evidenceIds = [...new Set(affectedRequests.flatMap((request) => request.evidenceIds))];
-      const confidence = members.reduce((lowest, member) =>
-        confidenceRank(member.confidence) < confidenceRank(lowest) ? member.confidence : lowest,
-      first.confidence);
-      return {
-        category: first.category,
-        confidence,
-        reasonCode: first.reasonCode,
-        failureCount: members.length,
-        affectedRequests,
-        evidenceIds,
-        nextAction: NEXT_ACTION[first.category],
-      };
-    })
-    .sort((left, right) =>
-      right.failureCount - left.failureCount
-      || left.category.localeCompare(right.category)
-      || left.reasonCode.localeCompare(right.reasonCode),
-    );
-}
-
 export const runDiagnosisHandlers: McpToolHandler[] = [{
   toolNames: [GENERIC_TOOL_NAMES.diagnoseRun],
   async handle({ args, runStore, services }) {
@@ -157,7 +100,7 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
       `${item.requestId}\u0000${item.iteration}`,
       item.evidenceId,
     ]));
-    const clusters = buildFailureClusters(classifications, evidenceIdByRequest);
+    const clusters = buildRunFailureClusters(classifications, evidenceIdByRequest);
     let aiNarrative: Record<string, unknown> | undefined;
     const warnings = record.status === 'failed' ? ['The async run did not complete successfully.'] : [];
     if (args.includeNarrative === true) {
@@ -202,7 +145,7 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
           evidenceIds: [evidenceIdByRequest.get(
             `${classification.requestId}\u0000${classification.iteration}`,
           )].filter((id): id is string => Boolean(id)),
-          nextAction: NEXT_ACTION[classification.category],
+          nextAction: getRunFailureNextAction(classification.category),
         })),
       },
       warnings,

@@ -12,6 +12,7 @@ import * as path from 'path';
 import type { McpConfig } from '../infrastructure/config';
 import type { TestSuite } from '../infrastructure/test-suite/interfaces';
 import type { Collection } from '../types/collection';
+import { hasStructuredMcpOutputSchema, MCP_OBJECT_OUTPUT_SCHEMA } from './mcp-protocol-compat';
 import { enumerateFolders, flattenRequests } from './mcp-collection-utils';
 import {
   buildCollectionToolDescription,
@@ -35,6 +36,7 @@ export interface McpTool {
   name: string;
   description: string;
   inputSchema: object;
+  outputSchema?: object;
   annotations?: {
     readOnlyHint?: boolean;
     destructiveHint?: boolean;
@@ -151,6 +153,7 @@ export function buildMcpToolList(
           name: t.name,
           description: t.description,
           inputSchema: t.inputSchema,
+          ...(hasStructuredMcpOutputSchema(t.name) && { outputSchema: MCP_OBJECT_OUTPUT_SCHEMA }),
           ...(t.annotations && { annotations: t.annotations }),
         }))
     );
@@ -193,6 +196,7 @@ export function buildMcpToolList(
         name: t.name,
         description: t.description,
         inputSchema: t.inputSchema,
+        ...(hasStructuredMcpOutputSchema(t.name) && { outputSchema: MCP_OBJECT_OUTPUT_SCHEMA }),
         ...(t.annotations && { annotations: t.annotations }),
       }))
     );

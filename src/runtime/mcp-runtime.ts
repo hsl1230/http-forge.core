@@ -22,6 +22,12 @@ import {
 import { buildPromptResult, MCP_PROMPTS } from './mcp-prompts';
 import { McpRunStore } from './mcp-run-store';
 import { FileAssertionRepairAuditLog } from './mcp-audit-log';
+import {
+  filterMcpToolsForProtocol,
+  hasStructuredMcpOutputSchema,
+  negotiateMcpProtocolVersion,
+  supportsStructuredMcpOutput,
+} from './mcp-protocol-compat';
 import { buildMcpToolList, decodeCursor, encodeCursor, type McpTool } from './mcp-tool-builder';
 import { parseMcpToolName, resolveFolderToken, resolveToken } from './mcp-tool-name';
 import { GENERIC_TOOL_NAMES, type GenericToolName } from './mcp-tool-schemas';
@@ -183,11 +189,16 @@ function getToolPageSize(container: ReturnType<typeof createNodeContainer>): num
   return container.config.getMcpConfig().toolPageSize ?? 200;
 }
 
-async function dispatchRpc(instance: McpRuntimeInstance, rpc: JsonRpcRequest): Promise<unknown> {
+async function dispatchRpc(
+  instance: McpRuntimeInstance,
+  rpc: JsonRpcRequest,
+  protocolVersion?: string,
+): Promise<unknown> {
   switch (rpc.method) {
     case 'initialize':
+      const initializeParams = (rpc.params ?? {}) as Record<string, unknown>;
       return {
-        protocolVersion: '2024-11-05',
+        protocolVersion: negotiateMcpProtocolVersion(initializeParams.protocolVersion),
         capabilities: { tools: {}, prompts: {} },
         serverInfo: { name: 'http-forge', version: '1.0.0' },
         instructions:
@@ -204,7 +215,10 @@ async function dispatchRpc(instance: McpRuntimeInstance, rpc: JsonRpcRequest): P
       };
 
     case 'tools/list': {
-      const allTools = await getCachedToolList(instance.workspaceFolder, instance.container!);
+      const allTools = filterMcpToolsForProtocol(
+        await getCachedToolList(instance.workspaceFolder, instance.container!),
+        protocolVersion,
+      );
       const listParams = (rpc.params ?? {}) as Record<string, unknown>;
       const cursor = typeof listParams.cursor === 'string' ? listParams.cursor : undefined;
       const pageSize = getToolPageSize(instance.container!);
@@ -251,7 +265,18 @@ async function dispatchRpc(instance: McpRuntimeInstance, rpc: JsonRpcRequest): P
       const linkSuffix = reportUrlMatch
           ? `\n\n[View HTML Report](${reportUrlMatch[1]})`
           : '';
-      return { content: [{ type: 'text', text: rewritten + linkSuffix }] };
+      const toolResult: Record<string, unknown> = { content: [{ type: 'text', text: rewritten + linkSuffix }] };
+      if (supportsStructuredMcpOutput(protocolVersion) && hasStructuredMcpOutputSchema(name)) {
+        try {
+          const structuredContent = JSON.parse(rewritten) as unknown;
+          if (structuredContent && typeof structuredContent === 'object' && !Array.isArray(structuredContent)) {
+            toolResult.structuredContent = structuredContent;
+          }
+        } catch {
+          // Keep the JSON text fallback if a future tool result isn't JSON.
+        }
+      }
+      return toolResult;
     }
 
     case 'prompts/list':
@@ -685,7 +710,9 @@ function buildServer(instance: McpRuntimeInstance): Server {
         }
 
         try {
-          const result = await dispatchRpc(instance, rpc);
+          const protocolHeader = req.headers['mcp-protocol-version'];
+          const protocolVersion = typeof protocolHeader === 'string' ? protocolHeader : undefined;
+          const result = await dispatchRpc(instance, rpc, protocolVersion);
           sendJson(res, 200, { jsonrpc: '2.0', id: rpc.id ?? null, result } as JsonRpcResponse);
         } catch (error) {
           sendRpcError(res, rpc.id ?? null, -32603, (error as Error).message || 'Internal error');

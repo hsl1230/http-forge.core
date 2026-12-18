@@ -46,6 +46,13 @@ export type { AssertionRepairAuditEvent, IAssertionRepairAuditLog } from './runt
 export { buildMcpToolList, decodeCursor, encodeCursor } from './runtime/mcp-tool-builder';
 export type { McpTool } from './runtime/mcp-tool-builder';
 export {
+  filterMcpToolsForProtocol,
+  hasStructuredMcpOutputSchema,
+  negotiateMcpProtocolVersion,
+  supportsStructuredMcpOutput,
+  SUPPORTED_MCP_PROTOCOL_VERSIONS,
+} from './runtime/mcp-protocol-compat';
+export {
     buildCollectionToolDescription,
     buildCollectionToolName,
     buildFolderToolDescription,
@@ -217,6 +224,8 @@ export type { AssertionRepairOptions, AssertionRepairRequest } from './infrastru
 export { enhanceCollection, suggestStructuralImprovements, applyStructuralSuggestions } from './infrastructure/analysis/collection-enhancer';
 export type { EnhanceCollectionOptions, EnhanceCollectionService, EnhanceProgressCallback, StructuralSuggestion } from './infrastructure/analysis/collection-enhancer';
 export { classifyRequestFailure, classifyRunFailures } from './infrastructure/analysis/run-diagnostics';
+export { buildRunFailureClusters, getRunFailureNextAction } from './infrastructure/analysis/run-failure-clusters';
+export type { RunFailureCluster } from './infrastructure/analysis/run-failure-clusters';
 export type {
     RunDiagnosticAssertion,
     RunDiagnosticResult,
