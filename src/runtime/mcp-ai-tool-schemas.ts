@@ -22,11 +22,16 @@ export function buildAiTools(
       description:
         'Classify failures from a completed async run using deterministic signals. ' +
         'Returns the shared MCP result envelope with bounded failure categories, confidence, stable evidence IDs, body-shape excerpts, and suggested next actions; raw request and response body values are omitted. ' +
+        'Optionally set includeNarrative:true to send only the bounded deterministic cluster summaries (no request/response values) to the configured AI provider for an additive summary. ' +
         'Call with a runId returned by an async run_* tool.',
       inputSchema: {
         type: 'object',
         properties: {
           runId: { type: 'string', description: 'Run ID returned by an async run_* call.' },
+          includeNarrative: {
+            type: 'boolean',
+            description: 'Opt in to an AI summary of bounded failure categories and counts. No request/response values are sent. Default false.',
+          },
         },
         required: ['runId'],
       },

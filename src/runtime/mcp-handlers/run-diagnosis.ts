@@ -1,6 +1,7 @@
 /** Deterministic, bounded diagnosis for failures retained by an async MCP run. */
 
 import { classifyRunFailures, type RunDiagnosticResult, type RunFailureClassification } from '../../infrastructure/analysis/run-diagnostics';
+import { createRunDiagnosisNarrative } from '../../infrastructure/analysis/run-diagnosis-narrative';
 import {
   buildRunFailureEvidencePage,
   type RunFailureEvidenceInput,
@@ -131,7 +132,7 @@ function buildFailureClusters(
 
 export const runDiagnosisHandlers: McpToolHandler[] = [{
   toolNames: [GENERIC_TOOL_NAMES.diagnoseRun],
-  handle({ args, runStore }) {
+  async handle({ args, runStore, services }) {
     const record = runStore.require(args.runId);
     if (record.status === 'running') {
       return createMcpResultEnvelope({
@@ -157,6 +158,25 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
       item.evidenceId,
     ]));
     const clusters = buildFailureClusters(classifications, evidenceIdByRequest);
+    let aiNarrative: Record<string, unknown> | undefined;
+    const warnings = record.status === 'failed' ? ['The async run did not complete successfully.'] : [];
+    if (args.includeNarrative === true) {
+      if (clusters.length === 0) {
+        aiNarrative = { status: 'not_needed', summary: 'There are no diagnosed failures to summarize.', recommendations: [] };
+      } else if (!services.aiProvider) {
+        aiNarrative = { status: 'unavailable', reason: 'No AI provider is configured for this MCP host.' };
+        warnings.push('AI narrative was requested but no AI provider is configured.');
+      } else {
+        const narrative = await createRunDiagnosisNarrative(services.aiProvider, clusters);
+        if (narrative) {
+          aiNarrative = { status: 'generated', ...narrative };
+          warnings.push('AI narrative is an unverified summary; deterministic classifications remain authoritative.');
+        } else {
+          aiNarrative = { status: 'unavailable', reason: 'The configured provider did not return a valid narrative.' };
+          warnings.push('AI narrative could not be generated; deterministic diagnosis is unchanged.');
+        }
+      }
+    }
 
     const truncated = evidencePage.shown < record.failedRequests.length || evidencePage.truncated;
     return createMcpResultEnvelope({
@@ -168,6 +188,7 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
         diagnosed: classifications.length,
         clusterCount: clusters.length,
         clusters,
+        ...(aiNarrative ? { aiNarrative } : {}),
         evidence: evidencePage.evidence,
         evidencePage: {
           shown: evidencePage.shown,
@@ -184,7 +205,7 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
           nextAction: NEXT_ACTION[classification.category],
         })),
       },
-      warnings: record.status === 'failed' ? ['The async run did not complete successfully.'] : [],
+      warnings,
       truncated,
       nextActions: truncated ? [{
         tool: GENERIC_TOOL_NAMES.getFailedRequests,

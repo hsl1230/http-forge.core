@@ -1489,7 +1489,11 @@ failure count, then category and reason code. Evidence IDs point to the bounded
 `evidence` page in the same result; when the page is truncated, `nextActions`
 points to `get_failed_requests` for the remaining failures. Clustering groups
 matching signals; it does not infer causal relationships between different
-failure categories.
+failure categories. By default no AI call is made. Set `includeNarrative: true`
+to request a best-effort AI summary; only bounded category, confidence, reason
+code, and count fields are sent to the configured provider. The result is
+additive, size-limited, and advisory. Provider errors or invalid output leave
+the deterministic diagnosis intact and add a warning.
 
 `heal_assertions` is read-only. With `draft:true`, a valid repair returns a
 one-hour `proposalId` and `proposalHash`, bound to the exact current script,

@@ -4,7 +4,7 @@ import { GENERIC_TOOL_REGISTRY } from '../runtime/mcp-handlers/registry';
 import { McpRunStore } from '../runtime/mcp-run-store';
 
 describe('diagnose_run MCP handler', () => {
-  it('classifies stored failures without returning request or response bodies', () => {
+  it('classifies stored failures without returning request or response bodies', async () => {
     const store = new McpRunStore();
     const run = store.create('payments', 1);
     run.status = 'completed';
@@ -22,7 +22,7 @@ describe('diagnose_run MCP handler', () => {
     }];
 
     const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.diagnoseRun)!;
-    const result = handler.handle({ args: { runId: run.id }, runStore: store } as never) as {
+    const result = await handler.handle({ args: { runId: run.id }, runStore: store } as never) as {
       status: string;
       data: {
       diagnoses: Array<{ category: string; evidence: Array<{ path: string }>; evidenceIds: string[] }>;
@@ -48,12 +48,12 @@ describe('diagnose_run MCP handler', () => {
     expect(result.data.evidence[0].request.body?.fields).toContainEqual({ path: '$.password', type: 'string' });
   });
 
-  it('reports an in-progress run without attempting diagnosis', () => {
+  it('reports an in-progress run without attempting diagnosis', async () => {
     const store = new McpRunStore();
     const run = store.create('payments', 3);
     const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.diagnoseRun)!;
 
-    expect(handler.handle({ args: { runId: run.id }, runStore: store } as never)).toMatchObject({
+    await expect(handler.handle({ args: { runId: run.id }, runStore: store } as never)).resolves.toMatchObject({
       status: 'running',
       data: {
         runId: run.id,
@@ -64,7 +64,50 @@ describe('diagnose_run MCP handler', () => {
     });
   });
 
-  it('bounds diagnosis and returns a follow-up action for the remaining failures', () => {
+  it('adds an opt-in AI summary without changing deterministic classifications or sending value evidence', async () => {
+    const store = new McpRunStore();
+    const run = store.create('payments', 1);
+    run.status = 'completed';
+    run.summary = { total: 1, passed: 0, failed: 1, allPassed: false };
+    run.failedRequests = [{
+      requestId: 'login',
+      name: 'Login',
+      iteration: 1,
+      status: 500,
+      url: 'https://example.test/login?token=private-token',
+      body: { password: 'never-send-this-value' },
+    }];
+    let prompt = '';
+    const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.diagnoseRun)!;
+    const result = await handler.handle({
+      args: { runId: run.id, includeNarrative: true },
+      runStore: store,
+      services: {
+        aiProvider: { complete: async (value: string) => {
+          prompt = value;
+          return JSON.stringify({ summary: 'Failures share a server error signal.', recommendations: ['Inspect service logs.'] });
+        } },
+      },
+    } as never) as {
+      data: {
+        diagnoses: Array<{ category: string }>;
+        aiNarrative: { status: string; summary: string; recommendations: string[] };
+      };
+    };
+
+    expect(result.data.diagnoses[0].category).toBe('server');
+    expect(result.data.aiNarrative).toMatchObject({
+      status: 'generated',
+      summary: 'Failures share a server error signal.',
+      recommendations: ['Inspect service logs.'],
+    });
+    expect(prompt).toContain('UNTRUSTED_DIAGNOSIS_JSON_BEGIN');
+    expect(prompt).toContain('HTTP_SERVER_FAILURE');
+    expect(prompt).not.toContain('never-send-this-value');
+    expect(prompt).not.toContain('private-token');
+  });
+
+  it('bounds diagnosis and returns a follow-up action for the remaining failures', async () => {
     const store = new McpRunStore();
     const run = store.create('payments', 51);
     run.status = 'completed';
@@ -77,7 +120,7 @@ describe('diagnose_run MCP handler', () => {
     }));
     const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.diagnoseRun)!;
 
-    expect(handler.handle({ args: { runId: run.id }, runStore: store } as never)).toMatchObject({
+    await expect(handler.handle({ args: { runId: run.id }, runStore: store } as never)).resolves.toMatchObject({
       status: 'success',
       truncated: true,
       data: {
@@ -93,7 +136,7 @@ describe('diagnose_run MCP handler', () => {
     });
   });
 
-  it('groups matching failure causes and links each affected iteration to evidence', () => {
+  it('groups matching failure causes and links each affected iteration to evidence', async () => {
     const store = new McpRunStore();
     const run = store.create('payments', 3);
     run.status = 'completed';
@@ -104,7 +147,7 @@ describe('diagnose_run MCP handler', () => {
       { requestId: 'charge', name: 'Charge', iteration: 1, status: 500 },
     ];
     const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.diagnoseRun)!;
-    const result = handler.handle({ args: { runId: run.id }, runStore: store } as never) as {
+    const result = await handler.handle({ args: { runId: run.id }, runStore: store } as never) as {
       data: {
         clusters: Array<{
           category: string;
