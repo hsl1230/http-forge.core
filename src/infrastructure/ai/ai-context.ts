@@ -97,12 +97,22 @@ export function requestKnowledgeSource(
   };
 }
 
-/** Workspace business knowledge (`.http-forge/knowledge/**`, README, AGENTS). */
+/**
+ * Workspace business knowledge (`.http-forge/knowledge/**`, README, AGENTS) and
+ * the reusable agent skills under `.http-forge/skills/`. Keeping skills in this
+ * source means every prompt that already asks for workspace knowledge gets the
+ * skill instructions too, without per-tool wiring.
+ */
 export function workspaceKnowledgeSource(workspaceFolder?: string): ApiKnowledgeSource {
+  const snapshotBody = (): string =>
+    [gatherWorkspaceKnowledge(workspaceFolder), gatherWorkspaceSkills(workspaceFolder)]
+      .filter(Boolean)
+      .join('\n\n');
+
   return {
     kind: 'workspace-knowledge',
     snapshot: () => {
-      const body = gatherWorkspaceKnowledge(workspaceFolder);
+      const body = snapshotBody();
       return {
         kind: 'workspace-knowledge',
         heading: 'Business Knowledge',
@@ -110,7 +120,7 @@ export function workspaceKnowledgeSource(workspaceFolder?: string): ApiKnowledge
         generatedAt: Date.now(),
       };
     },
-    freshness: () => (gatherWorkspaceKnowledge(workspaceFolder) ? 'fresh' : 'stale'),
+    freshness: () => (snapshotBody() ? 'fresh' : 'stale'),
   };
 }
 
@@ -295,6 +305,7 @@ export function gatherWorkspaceSkills(workspaceFolder?: string): string {
       if (entry.isDirectory()) {
         walk(full);
       } else if (entry.name.endsWith('.md')) {
+        if (/^readme\.md$/i.test(entry.name)) continue;
         try {
           const content = fs.readFileSync(full, 'utf-8');
           if (!content.trim()) return;

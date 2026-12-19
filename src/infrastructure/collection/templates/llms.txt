@@ -21,3 +21,5 @@
 - Discover endpoints: http-forge discover --path <project>
 - Generate tests: http-forge qa --path <project> --collection <ref> --base-url <url>
 - Design API: http-forge architect "intent" --apply
+- Mock API: http-forge mock --collection <ref> --port 3001
+- Skills: http-forge skills list

@@ -1288,11 +1288,19 @@ export const aiHandlers: McpToolHandler[] = [
       }
 
       // Convert raw improvements to StructuralSuggestion format
-      const suggestions = (rawImprovements as Array<{ targetId: string; type: string; proposedValue?: string }>).map((item) => ({
+      const suggestions = (rawImprovements as Array<{
+        targetId: string;
+        type: string;
+        proposedValue?: string;
+        targetFolder?: string;
+        order?: string[];
+      }>).map((item) => ({
         type: item.type as any,
         targetId: item.targetId,
         description: '',
         proposedValue: item.proposedValue,
+        targetFolder: item.targetFolder,
+        order: Array.isArray(item.order) ? item.order : undefined,
       }));
 
       // Apply structural suggestions (mutates collection in place)

@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigService } from '../infrastructure/config/config-service';
 import { ScriptExecutor } from '../infrastructure/script/script-executor';
 import { CollectionRequestExecutor } from '../infrastructure/execution/collection-request-executor';
-import type { CollectionRequest } from '../types/types';
+import type { CollectionRequest, ExecutionRequest } from '../types/types';
+import type { ResolvedEnvironment } from '../types/environment-config';
+import type { IEnvironmentConfigService } from '../types/environment-config';
 
 vi.mock('../runtime/node-bootstrap', () => ({
     createNodeContainer: vi.fn(),
@@ -127,7 +129,7 @@ describe('SuiteExecutor observer and flow hooks', () => {
                     for (const key of Object.keys(globals)) delete globals[key];
                 },
                 dispose: () => {},
-            };
+            } as unknown as IEnvironmentConfigService;
 
             return {
                 testSuite: {
@@ -178,10 +180,10 @@ describe('SuiteExecutor observer and flow hooks', () => {
                         environmentConfig,
                         {
                             prepareRequest: async (
-                                request: CollectionRequest,
+                                request: ExecutionRequest,
                                 _environment: string,
-                                _resolvedEnv: unknown,
-                                variables: Record<string, unknown>
+                                _resolvedEnv: ResolvedEnvironment,
+                                variables: Record<string, string>
                             ) => {
                                 capturedVariables.push({ ...variables });
                                 return {
@@ -525,6 +527,241 @@ describe('SuiteExecutor observer and flow hooks', () => {
         expect(executedUrls).toEqual(['http://embedded.test/a']);
         expect(capturedVariables.at(-1)?.embedded).toBe('yes');
         expect(collectionRequest.url).toBe('http://live.test/a');
+    });
+
+    it('brackets a standalone suite run with its folder hook chain', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const suitesDir = new ConfigService(workspace).getSuitesPath();
+        const sanityDir = path.join(suitesDir, 'sanity');
+        fs.mkdirSync(sanityDir, { recursive: true });
+        const hookSuite = (name: '_setup' | '_teardown', requestId: string, requestName: string) => ({
+            id: name,
+            name,
+            nodes: [requestNode({ requestId, name: requestName, method: 'GET' })],
+        });
+        fs.writeFileSync(
+            path.join(sanityDir, '_setup.suite.json'),
+            JSON.stringify(hookSuite('_setup', 'S', 'Setup'))
+        );
+        fs.writeFileSync(
+            path.join(sanityDir, '_teardown.suite.json'),
+            JSON.stringify(hookSuite('_teardown', 'T', 'Teardown'))
+        );
+
+        const suite = createSuite({
+            id: 'sanity-primary',
+            name: 'Primary',
+            folderPath: 'sanity',
+            nodes: [requestNode({ requestId: 'P', name: 'Primary', method: 'GET' })],
+        });
+        seed(workspace, suite, [
+            createRequest({ id: 'S', name: 'Setup', url: 'http://example.test/setup' }),
+            createRequest({ id: 'P', name: 'Primary', url: 'http://example.test/primary' }),
+            createRequest({ id: 'T', name: 'Teardown', url: 'http://example.test/teardown' }),
+        ]);
+
+        const executedNames: string[] = [];
+        const observer: ISuiteRunObserver = {
+            onRequestResult: (info) => executedNames.push(info.result.name),
+            onProgress: () => {},
+        };
+
+        await runSuite({ workspaceFolder: workspace, suiteId: suite.id, observer });
+
+        expect(executedUrls).toEqual([
+            'http://example.test/setup',
+            'http://example.test/primary',
+            'http://example.test/teardown',
+        ]);
+        expect(executedNames).toEqual(['Setup', 'Primary', 'Teardown']);
+    });
+
+    it('does not bracket a hook suite run with its own folder hooks', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const suitesDir = new ConfigService(workspace).getSuitesPath();
+        const sanityDir = path.join(suitesDir, 'sanity');
+        fs.mkdirSync(sanityDir, { recursive: true });
+        fs.writeFileSync(
+            path.join(sanityDir, '_setup.suite.json'),
+            JSON.stringify({ id: '_setup', name: '_setup', nodes: [requestNode({ requestId: 'S', name: 'Setup', method: 'GET' })] })
+        );
+
+        const hookSuite = createSuite({
+            id: '_setup',
+            name: '_setup',
+            folderPath: 'sanity',
+            nodes: [requestNode({ requestId: 'H', name: 'Hook body', method: 'GET' })],
+        });
+        seed(workspace, hookSuite, [
+            createRequest({ id: 'S', name: 'Setup', url: 'http://example.test/setup' }),
+            createRequest({ id: 'H', name: 'Hook body', url: 'http://example.test/hook' }),
+        ]);
+        writeSuiteToDisk(workspace, hookSuite);
+
+        await runSuite({ workspaceFolder: workspace, suiteId: hookSuite.id });
+
+        expect(executedUrls).toEqual(['http://example.test/hook']);
+    });
+
+    it('runs folder hooks once per run, not once per iteration', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const suitesDir = new ConfigService(workspace).getSuitesPath();
+        const sanityDir = path.join(suitesDir, 'sanity');
+        fs.mkdirSync(sanityDir, { recursive: true });
+        fs.writeFileSync(
+            path.join(sanityDir, '_setup.suite.json'),
+            JSON.stringify({ id: '_setup', name: '_setup', nodes: [requestNode({ requestId: 'S', name: 'Setup', method: 'GET' })] })
+        );
+        fs.writeFileSync(
+            path.join(sanityDir, '_teardown.suite.json'),
+            JSON.stringify({ id: '_teardown', name: '_teardown', nodes: [requestNode({ requestId: 'T', name: 'Teardown', method: 'GET' })] })
+        );
+
+        const suite = createSuite({
+            id: 'sanity-primary',
+            name: 'Primary',
+            folderPath: 'sanity',
+            nodes: [requestNode({ requestId: 'P', name: 'Primary', method: 'GET' })],
+        });
+        seed(workspace, suite, [
+            createRequest({ id: 'S', name: 'Setup', url: 'http://example.test/setup' }),
+            createRequest({ id: 'P', name: 'Primary', url: 'http://example.test/primary' }),
+            createRequest({ id: 'T', name: 'Teardown', url: 'http://example.test/teardown' }),
+        ]);
+
+        await runSuite({ workspaceFolder: workspace, suiteId: suite.id, iterations: 2 });
+
+        expect(executedUrls).toEqual([
+            'http://example.test/setup',
+            'http://example.test/primary',
+            'http://example.test/primary',
+            'http://example.test/teardown',
+        ]);
+    });
+
+    it('runs teardown hooks when the suite throws', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const suitesDir = new ConfigService(workspace).getSuitesPath();
+        const sanityDir = path.join(suitesDir, 'sanity');
+        fs.mkdirSync(sanityDir, { recursive: true });
+        fs.writeFileSync(
+            path.join(sanityDir, '_setup.suite.json'),
+            JSON.stringify({ id: '_setup', name: '_setup', nodes: [requestNode({ requestId: 'S', name: 'Setup', method: 'GET' })] })
+        );
+        fs.writeFileSync(
+            path.join(sanityDir, '_teardown.suite.json'),
+            JSON.stringify({ id: '_teardown', name: '_teardown', nodes: [requestNode({ requestId: 'T', name: 'Teardown', method: 'GET' })] })
+        );
+
+        const suite = createSuite({
+            id: 'sanity-primary',
+            name: 'Primary',
+            folderPath: 'sanity',
+            nodes: [
+                { type: 'script', name: 'Broken', phase: 'pre', script: `throw new Error('boom')` },
+                requestNode({ requestId: 'P', name: 'Primary', method: 'GET' }),
+            ],
+        });
+        seed(workspace, suite, [
+            createRequest({ id: 'S', name: 'Setup', url: 'http://example.test/setup' }),
+            createRequest({ id: 'P', name: 'Primary', url: 'http://example.test/primary' }),
+            createRequest({ id: 'T', name: 'Teardown', url: 'http://example.test/teardown' }),
+        ]);
+
+        await expect(runSuite({ workspaceFolder: workspace, suiteId: suite.id })).rejects.toThrow('boom');
+
+        expect(executedUrls).toEqual([
+            'http://example.test/setup',
+            'http://example.test/teardown',
+        ]);
+    });
+
+    it('brackets each folder group of a composite run exactly once', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const suitesDir = new ConfigService(workspace).getSuitesPath();
+        const writeHook = (folder: string, name: '_setup' | '_teardown', requestId: string) => {
+            const dir = path.join(suitesDir, ...folder.split('/'));
+            fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(
+                path.join(dir, `${name}.suite.json`),
+                JSON.stringify({ id: name, name, nodes: [requestNode({ requestId, name, method: 'GET' })] })
+            );
+        };
+        writeHook('sanity', '_setup', 'S');
+        writeHook('sanity', '_teardown', 'T');
+        writeHook('sanity/pc', '_setup', 'PS');
+        writeHook('sanity/pc', '_teardown', 'PT');
+
+        const menuSuite = createSuite({
+            id: 'menu-suite',
+            name: 'Menu suite',
+            folderPath: 'sanity/pc',
+            nodes: [requestNode({ requestId: 'M', name: 'Menu', method: 'GET' })],
+        });
+        const recordingSuite = createSuite({
+            id: 'recording-suite',
+            name: 'Recording suite',
+            folderPath: 'sanity/recording',
+            nodes: [requestNode({ requestId: 'R', name: 'Recording', method: 'GET' })],
+        });
+        seed(workspace, menuSuite, [
+            createRequest({ id: 'S', name: 'Setup', url: 'http://example.test/setup' }),
+            createRequest({ id: 'PS', name: 'PC setup', url: 'http://example.test/pc-setup' }),
+            createRequest({ id: 'M', name: 'Menu', url: 'http://example.test/menu' }),
+            createRequest({ id: 'PT', name: 'PC teardown', url: 'http://example.test/pc-teardown' }),
+            createRequest({ id: 'R', name: 'Recording', url: 'http://example.test/recording' }),
+            createRequest({ id: 'T', name: 'Teardown', url: 'http://example.test/teardown' }),
+        ]);
+        writeSuiteToDisk(workspace, menuSuite);
+        writeSuiteToDisk(workspace, recordingSuite);
+
+        const composite = buildCompositeSuite([menuSuite, recordingSuite], 'Composite', suitesDir);
+        // Hooks are the runner's job — the plan must not contain them.
+        expect((composite.nodes as any[]).some((node) => node.hook === true)).toBe(false);
+
+        const container = (createNodeContainer as any)(workspace);
+        await new SuiteExecutor(container).execute(composite, {}, 'suite');
+
+        expect(executedUrls).toEqual([
+            'http://example.test/setup',
+            'http://example.test/pc-setup',
+            'http://example.test/menu',
+            'http://example.test/pc-teardown',
+            'http://example.test/recording',
+            'http://example.test/teardown',
+        ]);
+    });
+
+    it('evaluates node conditions with the environment variable fallback', async () => {
+        const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-suite-observer-'));
+        workspaces.push(workspace);
+
+        const suite = createSuite({
+            id: 'condition-suite',
+            nodes: [requestNode(
+                { requestId: 'A', name: 'A', method: 'GET' },
+                { condition: `pm.variables.get('loggedIn') === 'true'` }
+            )],
+        });
+        // Seed before creating the container: its collection handle is bound at creation.
+        seed(workspace, suite, [createRequest({ id: 'A', name: 'A', url: 'http://example.test/a' })]);
+
+        const container = (createNodeContainer as any)(workspace);
+        container.environmentConfig.setEnvironmentVariable('loggedIn', 'true', 'dev');
+
+        await new SuiteExecutor(container).execute(suite, {}, 'suite');
+
+        expect(executedUrls).toEqual(['http://example.test/a']);
     });
 
     it('isolates a syntax error in one composite suite and continues with the next', async () => {

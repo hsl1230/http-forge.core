@@ -127,4 +127,37 @@ describe('parseHar', () => {
     const collection = harToCollection(SAMPLE_HAR, { collectionName: 'Direct' });
     expect(collection.name).toBe('Direct');
   });
+
+  it('does not add assertion scripts unless requested', () => {
+    const { collection } = parseHar(SAMPLE_HAR);
+    const apiFolder = collection.items.find((f: any) => f.name === 'api.example.com') as any;
+    expect(apiFolder.items[0].scripts).toBeUndefined();
+  });
+
+  it('generateAssertions derives a post-response script from the observed response', () => {
+    const har = {
+      log: {
+        version: '1.2',
+        entries: [
+          {
+            request: { method: 'GET', url: 'https://api.example.com/users', headers: [] },
+            response: {
+              status: 200,
+              content: {
+                mimeType: 'application/json',
+                text: JSON.stringify({ id: 1, name: 'Ada' }),
+              },
+            },
+            time: 12,
+          },
+        ],
+      },
+    };
+    const { collection } = parseHar(har, { generateAssertions: true });
+    const folder = collection.items[0] as any;
+    const request = folder.items[0];
+    expect(request.scripts?.postResponse).toContain('pm.response.to.have.status(200)');
+    expect(request.scripts?.postResponse).toContain('Content-Type is JSON');
+    expect(request.scripts?.postResponse).toContain('json["id"]');
+  });
 });

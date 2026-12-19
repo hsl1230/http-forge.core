@@ -5,6 +5,41 @@ All notable changes to @http-forge/core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.2.2 - 2026-12-14
+
+### Added
+
+- Workspace skills are now part of the shared AI context: `workspaceKnowledgeSource` appends `.http-forge/skills/**/*.md` (README files excluded), so every AI prompt that already requests business context also receives workspace skills. New shared helpers `listWorkspaceSkills`, `readWorkspaceSkill`, and `workspaceSkillsDir` (`src/infrastructure/ai/skills.ts`) power the MCP skill handlers, CLI, and extension instead of duplicating frontmatter parsing.
+- Structural collection improvements are now fully actionable: `suggestStructuralImprovements` emits duplicate-name renames, whitespace normalization, identical method+URL merges, empty-folder removals, URL-segment folder grouping (`move`), and alphabetical request ordering (`reorder`); `applyStructuralSuggestions` applies `rename`, `duplicate`, `merge`, `move`, `reorder`, and `remove`, and the MCP `apply_structural_improvements` tool forwards `targetFolder`/`order`.
+- Mock server module (`src/infrastructure/mock/mock-server.ts`): `buildMockRoutesFromCollection` derives routes from collections (stripping `{{base_url}}` template variables and query strings), `generateMockResponses` / `generateMockRoutesFromIntent` / `generateMockRoutesFromSpec` produce AI responses with deterministic fallbacks, and `createMockServer` serves method/path matching (including `:param` / `{param}` segments) with CORS and 404 handling.
+- Coverage report module (`src/infrastructure/analysis/coverage-report.ts`): `computeCoverage` (suite-node references by id or method+name), `buildCoverageTrend` (reads stored run manifests), and `renderCoverageReportHtml` (summary, trend bars, heatmap, endpoint table, and an Export HTML button with nonce-aware CSP).
+- Response assertion generation (`src/infrastructure/analysis/response-assertions.ts`): `generateAssertionsFromResponse` derives deterministic `pm.test()` assertions from one observed status/content-type/JSON body. HAR parsing records the observed `responseBody` and accepts `generateAssertions: true` to attach a generated post-response script to each request.
+- `RunSuiteOptions` / `RunSuitesOptions` / `RunCollectionOptions` accept an injected `consoleService`, so hosts that render a console channel (the CLI viewer) receive run-time diagnostics — ModuleLoader module loads/cache hits, file-watcher reloads — instead of them landing on the terminal. `createNodeContainerWithOptions` is exported for the same purpose.
+- Project-local state file (`.http-forge/.cache/state.json`) holding the selected environment, shared by every client (VS Code, CLI, MCP). Selecting an environment in one client makes the others start in the same environment, so the same suite/composite run targets the same backends. The VS Code workspace selection is mirrored into the file on first activation (migration) and remains the fallback when the file is absent; `--env` / `HTTP_FORGE_ENV` still win.
+
+### Fixed
+
+- ModuleLoader diagnostics no longer write a duplicated `[ModuleLoader]` prefix or double-print on stderr when a host console channel is provided; they flow once through the injected console service (VS Code output channel, CLI viewer console).
+
+## 1.2.1 - 2026-12-12
+
+### Added
+
+- ModuleLoader diagnostics now support an optional output channel for logging, with improved logging methods and simplified script-executor wiring.
+- Folder hook bracketing: `_setup`/`_teardown` (flat or directory format) bracket standalone and composite suite runs; external `type: "suite"` nodes execute referenced suite files inline; composite runs use external suite blocks with `suiteRef` resolution.
+- New `folder-hook-bracketing` test coverage and expanded suite-executor observer tests.
+
+### Changed
+
+- `composite-plan` refactored for referenced-suite materialization at execution time, with fast-fail validation for missing refs, hooks-as-targets, and circular references.
+- `direct-execution`, `suite-executor`, and `suite-run-orchestrator` updated to support the enhanced suite execution flow.
+
+### Fixed
+
+- Test typing: completed the partial `IEnvironmentConfigService` mock in `suite-executor-observer.test.ts`.
+
+- Suite node `condition` expressions now read `pm.variables` through the merged scope (local run state → iteration data → environment → globals), matching `pm.variables` inside scripts, so a condition can use a value written only to the environment — for example by a folder `_setup` hook — without copying it into run-state first. `pm.variables.has()` and `toObject()` follow the same cascade; `pm.variables.set()` still shadows the environment for that key.
+
 ## 1.2.0 - 2026-12-11
 
 ### Added

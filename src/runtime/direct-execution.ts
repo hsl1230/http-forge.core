@@ -26,7 +26,6 @@ import { ResultStorageService } from '../infrastructure/test-suite/result-storag
 import type { Collection } from '../types/collection';
 import type { TestSuite } from '../infrastructure/test-suite/interfaces';
 import { TestSuiteStore } from '../infrastructure/test-suite/test-suite-store';
-import * as path from 'path';
 import type { ExecutionResult } from '../types/types';
 import {
   findRequestInCollection,
@@ -47,7 +46,8 @@ import {
   toStringRecord,
   tryParseJson,
 } from './execution-helpers';
-import { createNodeContainer } from './node-bootstrap';
+import { createNodeContainer, createNodeContainerWithOptions } from './node-bootstrap';
+import type { IConsoleService } from '../types/console-service';
 import type { ResolutionInfo } from './ref-resolver';
 import {
   resolveCollectionRef,
@@ -62,7 +62,14 @@ import type {
   RunSuitesOptions
 } from './runtime-contracts';
 import { SuiteExecutor } from './suite-executor';
-import { discoverHookChain, loadSuiteFromFile, resolveHookPath } from '../infrastructure/test-suite/hook-discovery';
+
+
+/** Container for a run; hosts that render a console channel inject it. */
+function createRunContainer(options: { workspaceFolder: string; consoleService?: IConsoleService }) {
+  return options.consoleService
+    ? createNodeContainerWithOptions(options.workspaceFolder, { consoleService: options.consoleService })
+    : createNodeContainer(options.workspaceFolder);
+}
 
 /**
  * Resolve the target collection from run options, accepting either an exact
@@ -186,6 +193,7 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
       folderScriptsChain: found.folderScriptsChain,
       collectionName: collection.name,
       collectionAuth: collection.auth,
+      onConsoleOutput: options.onConsoleOutput,
       cookieJar: options.cookieJar ?? new InMemoryCookieJar(),
       webSocketClient: container.webSocketClient,
       socketIoClient: container.socketIoClient,
@@ -298,7 +306,7 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
  * Returns typed result; never calls process.exit.
  */
 export async function runCollection(options: RunCollectionOptions): Promise<unknown> {
-  const container = createNodeContainer(options.workspaceFolder);
+  const container = createRunContainer(options);
 
   try {
     container.scriptExecutor?.beginRun?.();
@@ -393,7 +401,7 @@ export async function runFolder(
  * Returns typed result; never calls process.exit.
  */
 export async function runSuites(options: RunSuitesOptions): Promise<unknown> {
-  const container = createNodeContainer(options.workspaceFolder);
+  const container = createRunContainer(options);
 
   try {
     container.scriptExecutor?.beginRun?.();
@@ -463,7 +471,7 @@ export async function runSuites(options: RunSuitesOptions): Promise<unknown> {
  * Returns typed result; never calls process.exit.
  */
 export async function runSuite(options: RunSuiteOptions): Promise<unknown> {
-  const container = createNodeContainer(options.workspaceFolder);
+  const container = createRunContainer(options);
 
   try {
     container.scriptExecutor?.beginRun?.();
@@ -506,30 +514,9 @@ export async function runSuite(options: RunSuiteOptions): Promise<unknown> {
       maxNodeLoopIterations: options.maxNodeLoopIterations
     };
 
-    // Folder-level hook suites: bracket the suite with its hook chain.
-    const { setups, teardowns } = discoverHookChain(suitesDir, suite.folderPath || '');
-    let primaryResult: unknown;
-    try {
-      for (const setupPath of setups) {
-        const hookSuite = loadSuiteFromFile(setupPath);
-        if (!hookSuite) continue;
-        const hookStore = new TestSuiteStore(container.collection);
-        hookStore.setSuite(hookSuite);
-        hookStore.setSuiteDir(path.dirname(setupPath));
-        await new SuiteExecutor(container, path.dirname(setupPath), hookStore).execute(hookSuite, args, 'suite');
-      }
-      primaryResult = await new SuiteExecutor(container, suiteDir, suiteStore).execute(suite, args, 'suite');
-    } finally {
-      for (const teardownPath of teardowns) {
-        const hookSuite = loadSuiteFromFile(teardownPath);
-        if (!hookSuite) continue;
-        const hookStore = new TestSuiteStore(container.collection);
-        hookStore.setSuite(hookSuite);
-        hookStore.setSuiteDir(path.dirname(teardownPath));
-        await new SuiteExecutor(container, path.dirname(teardownPath), hookStore).execute(hookSuite, args, 'suite');
-      }
-    }
-    return primaryResult;
+    // Folder-level hook suites are applied by `SuiteExecutor` (§3.1), so the
+    // standalone run is one bracketed execution.
+    return await new SuiteExecutor(container, suiteDir, suiteStore).execute(suite, args, 'suite');
   } catch (err) {
     throw err;
   } finally {

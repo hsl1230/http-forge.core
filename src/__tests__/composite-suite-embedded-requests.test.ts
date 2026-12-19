@@ -90,7 +90,7 @@ describe('buildCompositeSuite plan', () => {
         expect(collectNodes(composite.nodes as any[], 'request')).toHaveLength(0);
     });
 
-    it('brackets folder groups with deduped hooks, root-first setups and leaf-first teardowns', () => {
+    it('never puts folder hooks in the composite plan (the runner brackets them)', () => {
         const suitesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-composite-hooks-'));
         workspaces.push(suitesDir);
 
@@ -115,17 +115,17 @@ describe('buildCompositeSuite plan', () => {
         const plan = (composite.nodes as any[]).map((node) => `${node.type}:${node.suiteRef}`);
 
         expect(plan).toEqual([
-            'suite:_setup',
-            'suite:sanity/_setup',
             'suite:sanity/page-composition/sanity-pc-menu',
             'suite:sanity/page-composition/sanity-pc-tray',
             'suite:sanity/recording/sanity-user-recordings',
-            'suite:sanity/_teardown',
-            'suite:_teardown',
         ]);
-        // Hooks are marked so plan validation exempts them from the hook-target rule.
-        expect((composite.nodes as any[]).filter((node) => node.hook === true).map((node) => node.suiteRef))
-            .toEqual(['_setup', 'sanity/_setup', 'sanity/_teardown', '_teardown']);
+        expect((composite.nodes as any[]).some((node) => node.hook === true)).toBe(false);
+        // The runner still needs each suite's folder to bracket hooks per folder.
+        expect((composite.nodes as any[]).map((node) => node.folderPath)).toEqual([
+            'sanity/page-composition',
+            'sanity/page-composition',
+            'sanity/recording',
+        ]);
     });
 
     it('emits suite blocks without hooks when the suites root is unavailable', () => {
@@ -134,5 +134,17 @@ describe('buildCompositeSuite plan', () => {
 
         expect(composite.nodes).toHaveLength(1);
         expect(composite.nodes?.[0]).toMatchObject({ type: 'suite', suiteRef: 'sanity/suite-a' });
+    });
+
+    it('never includes hook suites selected as regular suites', () => {
+        const suitesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hf-composite-hooks-'));
+        workspaces.push(suitesDir);
+
+        const regular = createSuite('suite-a', [], { name: 'Suite A', folderPath: 'sanity' });
+        const hookSuite = createSuite('_setup', [], { name: '_setup', folderPath: 'sanity' });
+
+        const composite = buildCompositeSuite([regular, hookSuite], 'Composite', suitesDir);
+
+        expect((composite.nodes as any[]).map((node) => node.suiteRef)).toEqual(['sanity/suite-a']);
     });
 });

@@ -58,6 +58,13 @@ export interface PlatformAdapters {
     /** Per-workspace key-value store (EnvironmentConfigService). Optional — CLI/Node runs without it. */
     workspaceStore?: IKeyValueStore;
 
+    /**
+     * Project-local key-value store shared by every HTTP Forge client
+     * (VS Code, CLI, MCP). Used for state that must stay consistent across
+     * clients — currently the selected environment. Optional.
+     */
+    projectStore?: IKeyValueStore;
+
     /** Global key-value store (CookieService) */
     globalStore: IKeyValueStore;
 

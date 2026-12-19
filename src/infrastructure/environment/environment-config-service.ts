@@ -70,7 +70,8 @@ export class EnvironmentConfigService implements IEnvironmentConfigService {
         private configService: IConfigService,
         private fileWatcherFactory?: IFileWatcherFactory,
         private secretStore?: ISecretStore,
-        private persistOverrides: boolean = true
+        private persistOverrides: boolean = true,
+        private projectStore?: IKeyValueStore
     ) {
         const environmentsPath = configService.getEnvironmentsPath();
         this.environmentsPath = environmentsPath;
@@ -78,12 +79,23 @@ export class EnvironmentConfigService implements IEnvironmentConfigService {
         this.localConfigPath = path.join(environmentsPath, '_global.local.json');
         this.historiesPath = configService.getHistoryPath();
 
-        // Restore selected environment from workspace state, falling back to the
-        // configured default environment (config.environments.default) and then 'dev'.
-        const storedSelected = workspaceStore?.get<string>(STATE_KEYS.SELECTED_ENVIRONMENT);
+        // Restore selected environment. The project-local store is shared by
+        // every client (VS Code, CLI, MCP) so suite runs start in the same
+        // environment regardless of which client launched them; the VS Code
+        // workspace state is the legacy fallback. Finally the configured
+        // default environment, then 'dev'.
+        const storedSelected = this.projectStore?.get<string>(STATE_KEYS.SELECTED_ENVIRONMENT)
+            ?? workspaceStore?.get<string>(STATE_KEYS.SELECTED_ENVIRONMENT);
         const getEnvsConfig = (this.configService as any).getEnvironmentsConfig;
         const configuredDefault = typeof getEnvsConfig === 'function' ? getEnvsConfig.call(this.configService)?.default : undefined;
         this.selectedEnvironment = storedSelected ?? (configuredDefault || 'dev');
+
+        // One-time migration: seed the shared project store from the legacy
+        // VS Code workspace selection so other clients agree without requiring
+        // the user to re-select the environment.
+        if (this.projectStore && storedSelected && !this.projectStore.get(STATE_KEYS.SELECTED_ENVIRONMENT)) {
+            void this.projectStore.update(STATE_KEYS.SELECTED_ENVIRONMENT, storedSelected);
+        }
 
         // Restore persisted environment variable overrides from workspace state
         // These are "Current Values" set by pm.environment.set() — survive restarts
@@ -177,6 +189,9 @@ export class EnvironmentConfigService implements IEnvironmentConfigService {
     public async setSelectedEnvironment(envName: string): Promise<void> {
         this.selectedEnvironment = envName;
         await this.workspaceStore?.update(STATE_KEYS.SELECTED_ENVIRONMENT, envName);
+        // Mirror to the project-local store so other clients (CLI, MCP) start
+        // in the same environment as this one.
+        await this.projectStore?.update(STATE_KEYS.SELECTED_ENVIRONMENT, envName);
         // Load persisted overrides for the newly selected environment
         if (!this.localEnvironmentValues.has(envName)) {
             const stateKey = this.getEnvOverridesStateKey(envName);

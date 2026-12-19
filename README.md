@@ -35,8 +35,9 @@
 | **API discovery from source code** | `ApiDiscoveryService` scans Express, NestJS, Fastify, Lambda, Spring, and FastAPI projects and returns deterministic, provenance-tagged endpoints | Generate requests/test suites from a backend repo with no OpenAPI spec |
 | **Workflow & drift automation** | Discover auth/CRUD chains, generate test suites and `.flow.js` artifacts, and 3-way-diff regenerated content against user edits | Self-maintaining generated test suites |
 | **AI API design** | `ApiArchitectService.designFromIntent` designs an OpenAPI spec from plain English and packages it as collection + suite + flow + docs | Greenfield API design and review |
+| **Mock server & coverage** | Collection/AI/OpenAPI mock routes with a local server port (`createMockServer`), plus endpoint coverage, run-over-time trends, and HTML export | Local development and coverage dashboards before the backend is ready |
 | **WebSocket & Socket.IO execution** | Raw WebSocket and Socket.IO requests execute headlessly with saved messages, frame transcripts, scripts, and assertions; mixed with HTTP in collections and suites | API testing for real-time endpoints |
-| **Business knowledge for AI** | `.http-forge/knowledge/**/*.md`, per-request `doc.md`, and run-results assembled into bounded AI context blocks | Grounded Copilot/agent workflows |
+| **Business knowledge for AI** | `.http-forge/knowledge/**/*.md`, `.http-forge/skills/**/*.md`, per-request `doc.md`, and run-results assembled into bounded AI context blocks | Grounded Copilot/agent workflows |
 | **OpenAPI and docs-ready workflows** | Request metadata stays aligned with API contracts and generated artifacts | Spec-driven API lifecycle and governance |
 | **Extensible architecture** | Custom HTTP clients, interceptors, module loaders, and file-watching hooks | Internal platform tooling and custom runners |
 
@@ -54,7 +55,9 @@
 - Drift detection and 3-way merge logic that can regenerate stale suite content while preserving intentional edits.
 - Intent-to-API design via `ApiArchitectService.designFromIntent`, turning plain-English requirements into OpenAPI, collection, suite, flow, and docs outputs.
 - Directory-format test suites with lazy external scripts/blocks (`materializeExternalContent` / `resolveSuiteDirectory`), safe save/delete isolation, and execution-time resolution for single and multi-suite runs.
-- AI context assembly from `.http-forge/knowledge`, request docs, and test results for grounded MCP and Copilot automation.
+- AI context assembly from `.http-forge/knowledge`, `.http-forge/skills`, request docs, and test results for grounded MCP and Copilot automation.
+- Shared mock server module (`createMockServer`, `buildMockRoutesFromCollection`, `generateMockRoutesFromIntent` / `generateMockRoutesFromSpec` / `generateMockResponses`) used by the CLI and extension.
+- Coverage analysis with trends and HTML export (`computeCoverage`, `buildCoverageTrend`, `renderCoverageReportHtml`), structural collection suggestion/apply (`suggestStructuralImprovements` / `applyStructuralSuggestions`), and deterministic response-assertion generation from HAR captures.
 
 ## 🧭 Quick Navigation
 
@@ -172,8 +175,10 @@ http-forge run collection "MyApi" --env staging --exit-code
 `@http-forge/core` includes MCP runtime capabilities used by HTTP Forge agent workflows.
 
 - Exposes MCP-compatible operations for collections, environments, and test execution.
-- **Authoring and management tools** — create/rename/delete collections, folders, requests, suites, and environments; script and ordering tools.
+- **Authoring and management tools** — create/rename/delete collections, folders, requests, suites, and environments; script and ordering tools; structural suggestions (`suggest_structural_improvements` / `apply_structural_improvements`) for renames, merges, moves, reorders, duplicate-name fixes, and empty-folder cleanup.
 - **Discovery and drift tools** — `create_request_from_endpoint`, `generate_test_suite`, `suggest_workflow`, `generate_workflow`, `check_drift`, `propose_update`, the QA gate `qa_api`, plus the API-architect tool `design_api_from_intent`.
+- **Workspace skills** — `list_skills` / `get_skill` expose `.http-forge/skills/**/*.md`, and the same skills are injected into AI prompts via the shared knowledge context.
+- **Failure diagnosis** — `explain_failure` runs deterministic request/environment/auth/header/URL diagnostic checks before asking the LLM for a human-readable diagnosis and suggested fixes.
 - **Review gate** — `review_suite` runs deterministic review rules (response leaks, server errors, failed assertions, missing assertions, etc.) over a completed run and returns error/warn/info findings for use as a CI/PR gate.
 - **MCP prompts** — `analyze-test-failure`, `suggest-assertions`, and `review-collection` return structured `messages[]` that the MCP host passes to its connected LLM for deep analysis.
 - Enables AI agents to inspect, run, and update API testing resources programmatically.
@@ -226,11 +231,30 @@ Learn more:
 Every AI feature gets the same grounding through `src/infrastructure/ai/ai-context.ts`, which assembles bounded, token-budgeted "business context" blocks:
 
 - `buildRequestBusinessContext` / `buildCollectionBusinessContext` — per-request and per-collection business context from structure, `doc.md`, descriptions, and OpenAPI metadata.
-- `gatherWorkspaceKnowledge` / `workspaceKnowledgeSource` — reads `.http-forge/knowledge/**/*.md` files, `README.md`, and `AGENTS.md` from the workspace.
+- `gatherWorkspaceKnowledge` / `workspaceKnowledgeSource` — reads `.http-forge/knowledge/**/*.md` files, `README.md`, and `AGENTS.md` from the workspace, and appends `.http-forge/skills/**/*.md` skill definitions (README files excluded).
+- `gatherWorkspaceSkills`, `listWorkspaceSkills`, `readWorkspaceSkill`, `workspaceSkillsDir` — discover and load markdown skills with optional `name:` / `description:` frontmatter by name or relative path.
 - `buildRunResultsContext` / `runResultsKnowledgeSource` — compact summaries of recent test runs.
 - `assembleBusinessContext` — combines all sources (plus pluggable `registerKnowledgeSource` sources) into one prompt payload.
 - The `.http-forge/AGENTS.md` template documents the `.http-forge/knowledge/` convention: drop Confluence exports, Jira summaries, and ADRs there so Copilot and MCP agents understand the domain.
 - These builders are wired into the MCP AI tools (`ai.ts`), the MCP prompts (`mcp-prompts.ts`), the env suggester, the collection enhancer, and the extension's webview AI handlers.
+
+## 🧪 Mock Server, Coverage & Structural Tools
+
+Platform-independent helpers exported for the CLI, extension, and MCP:
+
+- **Mock server** (`src/infrastructure/mock/mock-server.ts`)
+  - `buildMockRoutesFromCollection(collection)` derives method/path routes (stripping `{{base_url}}` template variables and query strings) and keeps JSON request bodies as example responses.
+  - `generateMockResponses(aiProvider, endpoints)`, `generateMockRoutesFromIntent(aiProvider, intent)`, and `generateMockRoutesFromSpec(aiProvider, specText)` ask the AI for realistic bodies with deterministic fallbacks when the response is missing/invalid.
+  - `createMockServer({ routes, port, host })` starts a local HTTP server with CORS, `OPTIONS` preflight, method/path matching (`:param` and `{param}` segments match any non-empty value), and 404 JSON for unknown paths.
+- **Coverage reports** (`src/infrastructure/analysis/coverage-report.ts`)
+  - `computeCoverage(collections, suites)` marks requests referenced by suite nodes (by collection/request id or method+name fallback).
+  - `buildCoverageTrend(resultsPath, collections, limit)` derives a percent-over-time series from stored `manifest.json` files, skipping in-progress/unreadable runs.
+  - `renderCoverageReportHtml(report, trends, options)` renders the dashboard (summary cards, progress bar, trend bars, heatmap, endpoint table) with an Export HTML button and nonce-aware CSP.
+- **Structural collection improvements** (`src/infrastructure/analysis/collection-enhancer.ts`)
+  - `suggestStructuralImprovements` proposes duplicate-name renames, whitespace normalization, identical method+URL merges, empty-folder removals, URL-segment folder grouping (`move`), and alphabetical request ordering (`reorder`).
+  - `applyStructuralSuggestions` applies `rename`, `duplicate`, `merge`, `move`, `reorder`, and `remove` in place.
+- **Response assertions from captures** (`src/infrastructure/analysis/response-assertions.ts`)
+  - `generateAssertionsFromResponse({ status, contentType, body })` produces deterministic `pm.test()` status/content-type/JSON-shape assertions; `parseHar(har, { generateAssertions: true })` attaches them as per-request post-response scripts.
 
 ## 🔀 Suite Flow Nodes
 

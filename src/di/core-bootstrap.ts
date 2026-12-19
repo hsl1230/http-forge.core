@@ -156,7 +156,8 @@ export function registerCoreServices(
             c.resolve<IConfigService>(ServiceIdentifiers.Config),
             fileWatcherFactory,
             secretStore,
-            adapters.persistOverrides ?? true
+            adapters.persistOverrides ?? true,
+            adapters.projectStore
         )
     );
 

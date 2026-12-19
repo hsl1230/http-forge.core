@@ -827,14 +827,14 @@ export class TestSuiteService implements ITestSuiteService {
     public async getSuiteIdsInFolder(folderPath: string): Promise<string[]> {
         const prefix = folderPath ? `${folderPath}/` : '';
         return Array.from(this.suites.values())
-            .filter(s => !s.isTemporary && (s.folderPath === folderPath || (s.folderPath || '').startsWith(prefix)))
+            .filter(s => !s.isTemporary && !(s.id === '_setup' || s.id === '_teardown' || s.name === '_setup' || s.name === '_teardown') && (s.folderPath === folderPath || (s.folderPath || '').startsWith(prefix)))
             .map(s => s.id);
     }
 
     public async getSuitesInFolder(folderPath: string): Promise<TestSuite[]> {
         const prefix = folderPath ? `${folderPath}/` : '';
         return Array.from(this.suites.values())
-            .filter(s => !s.isTemporary && (s.folderPath === folderPath || (s.folderPath || '').startsWith(prefix)));
+            .filter(s => !s.isTemporary && !(s.id === '_setup' || s.id === '_teardown' || s.name === '_setup' || s.name === '_teardown') && (s.folderPath === folderPath || (s.folderPath || '').startsWith(prefix)));
     }
 
     /**

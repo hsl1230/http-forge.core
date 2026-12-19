@@ -80,8 +80,10 @@ export type {
 // Runtime - Node.js Bootstrap and Adapters
 // ============================================================
 export {
-    createNodeContainer
+    createNodeContainer,
+    createNodeContainerWithOptions
 } from './runtime/node-bootstrap';
+export { NodeKeyValueStore } from './runtime/node-adapters';
 
 // ============================================================
 // Types - Core data types and platform abstractions
@@ -197,6 +199,12 @@ export type {
     ApiKnowledgeSource,
     AssembleContextOptions
 } from './infrastructure/ai/ai-context';
+export {
+    listWorkspaceSkills,
+    readWorkspaceSkill,
+    workspaceSkillsDir,
+} from './infrastructure/ai/skills';
+export type { WorkspaceSkill, WorkspaceSkillContent } from './infrastructure/ai/skills';
 export type { IAiProvider } from './infrastructure/ai/ai-provider';
 export { extractJsonFromLlm, withAiRetry } from './infrastructure/ai/ai-utils';
 export type { AiRetryOptions } from './infrastructure/ai/ai-utils';
@@ -205,7 +213,34 @@ export * from './infrastructure/ai/proposals';
 export { proposeAssertionRepair } from './infrastructure/ai/assertion-repair';
 export type { AssertionRepairOptions, AssertionRepairRequest } from './infrastructure/ai/assertion-repair';
 export { enhanceCollection, suggestStructuralImprovements, applyStructuralSuggestions } from './infrastructure/analysis/collection-enhancer';
-export type { EnhanceCollectionOptions, EnhanceCollectionService, EnhanceProgressCallback } from './infrastructure/analysis/collection-enhancer';
+export type { EnhanceCollectionOptions, EnhanceCollectionService, EnhanceProgressCallback, StructuralSuggestion } from './infrastructure/analysis/collection-enhancer';
+export {
+    buildCoverageTrend,
+    computeCoverage,
+    renderCoverageReportHtml,
+} from './infrastructure/analysis/coverage-report';
+export type {
+    CoverageEndpoint,
+    CoverageRenderOptions,
+    CoverageReport,
+    CoverageTrendPoint,
+} from './infrastructure/analysis/coverage-report';
+export { generateAssertionsFromResponse } from './infrastructure/analysis/response-assertions';
+export type { ResponseSample } from './infrastructure/analysis/response-assertions';
+export {
+    buildMockRoutesFromCollection,
+    createMockServer,
+    generateMockResponses,
+    generateMockRoutesFromIntent,
+    generateMockRoutesFromSpec,
+} from './infrastructure/mock/mock-server';
+export type {
+    MockEndpointSpec,
+    MockGenerationOptions,
+    MockRoute,
+    MockServerHandle,
+    MockServerOptions,
+} from './infrastructure/mock/mock-server';
 
 // ============================================================
 // Analysis - Collection analysis tools (env suggestion, …)
@@ -409,6 +444,7 @@ export type {
 // Config - Configuration service
 // ============================================================
 export { CONFIG_FILES, ConfigService, DEFAULT_CONFIG, ROOT_DIRECTORIES } from './infrastructure/config';
+export { getProjectStatePath } from './infrastructure/config/project-state';
 export type {
     DiscoveryConfig, EnvironmentsConfig, HttpForgeConfig, IConfigService,
     McpConfig, McpCorsConfig, McpToolMode,

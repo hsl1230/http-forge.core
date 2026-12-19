@@ -34,6 +34,7 @@ import type { NodeExecutionOutcome } from './suite-flow-runner';
 import { createSuiteExpressionContext } from './suite-expression-context';
 import { buildSuiteRunOutput } from './suite-run-output';
 import { countEligibleRequests, estimateEnabledRequestNodes } from './suite-node-utils';
+import { buildSuiteRunScopesForSuite, flattenRunScopes } from '../infrastructure/test-suite/composite-plan';
 import { loadSuiteFromFile } from '../infrastructure/test-suite/hook-discovery';
 import { materializeExternalContent } from '../infrastructure/test-suite/external-content';
 import { assertValidSuitePlan, resolveSuiteRef } from '../infrastructure/test-suite/suite-ref';
@@ -101,6 +102,8 @@ export class SuiteExecutor {
       throw new Error('Data-driven suite runs require concurrency 1');
     }
 
+    const suitesRoot = container.config?.getSuitesPath?.() ?? '';
+
     const flowState = new SuiteRunState(variables);
 
     // Raw data-file row per iteration (Postman-compatible `pm.iterationData`).
@@ -140,10 +143,13 @@ export class SuiteExecutor {
         ? suite.requests.map((request: any) => ({ type: 'request', request }))
         : [];
 
+    // Folder-hooks spec §3.1: the runner owns hook bracketing. Hooks never
+    // appear in a composite plan; they are executed once around the scopes.
+    const runScopes = buildSuiteRunScopesForSuite(suite, rootNodes, source === 'suite' ? suitesRoot : undefined);
+
     // Folder-hooks spec §5.2: resolve/validate external suite references before
     // any execution so missing refs, hook targets and cycles fail fast.
-    const suitesRoot = container.config?.getSuitesPath?.() ?? '';
-    assertValidSuitePlan(rootNodes, suitesRoot);
+    assertValidSuitePlan(flattenRunScopes(runScopes), suitesRoot);
 
     const loadReferencedSuiteNodes = (node: any): any[] | undefined => {
       const ref = String(node?.suiteRef ?? '').trim();
@@ -305,7 +311,7 @@ export class SuiteExecutor {
       maxNodeLoopIterations,
       suiteDir,
       requestResolver,
-      rootNodes,
+      runScopes,
       eligibleRequestCount,
       estimatedTotalRequests,
       flowState,
