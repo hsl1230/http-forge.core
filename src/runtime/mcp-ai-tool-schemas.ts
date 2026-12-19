@@ -556,6 +556,31 @@ export function buildAiTools(
       annotations: { idempotentHint: false, openWorldHint: true },
     },
 
+    {
+      name: `${prefix}${GENERIC_TOOL_NAMES.suggestStructuralImprovements}`,
+      description: 'Suggest structural collection improvements (rename/duplicate/merge/move/reorder/remove) and register a previewable proposal (C-04).',
+      inputSchema: {
+        type: 'object',
+        properties: { collection: collectionEnum(true) },
+        required: ['collection'],
+      },
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: `${prefix}${GENERIC_TOOL_NAMES.applyStructuralImprovements}`,
+      description: 'Apply structural improvements to a collection; supports dryRun preview and an optional registry proposalId/proposalHash (C-04).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          collection: collectionEnum(true),
+          improvements: { type: 'array', description: 'Array of structural improvement objects.' },
+          proposalId: { type: 'string', description: 'Optional proposal id from suggest_structural_improvements.' },
+          proposalHash: { type: 'string', description: 'Optional exact proposal hash approval.' },
+        },
+        required: ['collection', 'improvements'],
+      },
+      annotations: { idempotentHint: false },
+    },
     // generate_iteration_data — agentic test data generation
     {
       name: `${prefix}${GENERIC_TOOL_NAMES.generateIterationData}`,

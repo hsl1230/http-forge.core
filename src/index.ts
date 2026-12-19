@@ -40,6 +40,8 @@ export type { McpDispatchServices, McpRunCallbacks } from './runtime/mcp-dispatc
 export { buildPromptResult, MCP_PROMPTS } from './runtime/mcp-prompts';
 export { findOpenApiResponseSchema, loadOpenApiSpecFile, validateResponseAgainstSchema, validateResponseAgainstSpec } from './infrastructure/contract/response-contract';
 export { runMaintenanceWorkflow } from './infrastructure/maintenance/maintenance-workflow';
+export { SharedProposalRegistry, proposalHashOf } from './infrastructure/proposals/shared-proposal-registry';
+export type { SharedProposalInput, SharedProposalKind, SharedProposalRecord, SharedProposalState } from './infrastructure/proposals/shared-proposal-registry';
 export type { MaintenanceAction, MaintenancePolicy, MaintenanceReport } from './infrastructure/maintenance/maintenance-workflow';
 export type { ContractValidationError, ContractValidationResult } from './infrastructure/contract/response-contract';
 export { listMcpResources, readMcpResource, MCP_RESOURCE_SCHEME } from './runtime/mcp-resources';
@@ -243,6 +245,8 @@ export { enhanceCollection, suggestStructuralImprovements, applyStructuralSugges
 export type { EnhanceCollectionOptions, EnhanceCollectionService, EnhanceProgressCallback, StructuralSuggestion } from './infrastructure/analysis/collection-enhancer';
 export { classifyRequestFailure, classifyRunFailures } from './infrastructure/analysis/run-diagnostics';
 export { buildRunFailureClusters, getRunFailureNextAction } from './infrastructure/analysis/run-failure-clusters';
+export { buildRunCascadeGroups } from './infrastructure/analysis/run-cascade';
+export type { CascadeDependency, CascadeGroupMember, RunCascadeGroup } from './infrastructure/analysis/run-cascade';
 export type { RunFailureCluster } from './infrastructure/analysis/run-failure-clusters';
 export { comparePersistedRuns } from './infrastructure/analysis/run-comparison';
 export type { ComparePersistedRunsOptions } from './infrastructure/analysis/run-comparison';

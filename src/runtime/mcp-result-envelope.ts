@@ -57,7 +57,7 @@ export function withMcpResultEnvelope<
 >(
   payload: TPayload,
   options: Omit<McpResultEnvelopeOptions<TData>, 'data'> & { data?: TData },
-): TPayload & McpResultEnvelope<TData> {
+): Omit<TPayload, keyof McpResultEnvelope<TData>> & McpResultEnvelope<TData> {
   const envelope = createMcpResultEnvelope({
     ...options,
     data: (options.data ?? (payload as unknown as TData)) as TData,

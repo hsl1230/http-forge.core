@@ -1598,6 +1598,21 @@ servers advertise `resources` and implement `resources/list` / `resources/read`.
   JSON-schema validator. Errors include schema paths and are bounded to 50.
   CLI: `http-forge validate-response --spec ... --method ... --path ... --body/--body-file ...`.
 
+### Cascades and shared proposals (A-07/C-04)
+
+- `diagnose_run` now also returns additive `cascadeGroups` when a suite's request
+  order and `{{variable}}` references identify a failed upstream producer. Each
+  group names the root cause, confidence, dependency evidence and member
+  references; ambiguous producers are left ungrouped and original flat failures
+  remain returned. The suite-results diagnosis panel renders expandable groups
+  linking back to the original request results.
+- `list_proposals`, `get_proposal` and `reject_proposal` expose the shared
+  in-memory proposal registry. Assertion-repair proposals (from `heal_assertions`)
+  and structural-improvement proposals (from `suggest_structural_improvements`)
+  can be listed and previewed; `apply_structural_improvements` accepts optional
+  `proposalId`/`proposalHash` and rejects a mismatched hash. Rejections and
+  applies update explicit state and metadata audit events.
+
 ### `diagnose_run`
 
 Call `diagnose_run({ runId })` after an async run completes to get a deterministic

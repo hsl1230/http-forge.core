@@ -35,8 +35,8 @@ describe('C-03 audit provenance, retention and query', () => {
     await log.append({
       type: 'apply_completed', proposalId: 'p1', proposalHash: 'a'.repeat(64),
       collectionId: 'c1', requestId: 'r1', source: 'mcp', actor: 'user',
-      summary: 'applied', proposedScript: 'secret' as never,
-    });
+      summary: 'applied', proposedScript: 'secret',
+    } as never);
     await log.append({
       type: 'apply_rejected', proposalId: 'p2', proposalHash: 'b'.repeat(64),
       collectionId: 'c1', requestId: 'r1', source: 'cli',

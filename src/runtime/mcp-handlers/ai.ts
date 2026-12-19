@@ -1458,7 +1458,19 @@ export const aiHandlers: McpToolHandler[] = [
               source: services.auditSource ?? 'mcp',
             });
           }
-          if (storedProposal) await recordAiLoopMetric(services.workspaceFolder, 'proposal_generated');
+          if (storedProposal) {
+            services.proposalRegistry?.register({
+              id: storedProposal.id,
+              kind: 'assertion_repair',
+              target: { collectionId: col.id, collection: col.name, requestId: req.id, request: req.name },
+              preview: candidate.preview,
+              artifact: { script: proposedScript, evidence: candidate.evidence },
+              validation: { valid: candidate.valid, errors: candidate.fatal },
+              evidence: candidate.evidence,
+              proposalHash: storedProposal.proposalHash,
+            });
+            await recordAiLoopMetric(services.workspaceFolder, 'proposal_generated');
+          }
           const quality = assessAssertionScript(proposedScript ?? candidate.script, { observedStatus: responseStatus });
           const qualityWarnings = assertionQualityWarnings(proposedScript ?? candidate.script, { observedStatus: responseStatus });
           repairDraft = {
@@ -1563,12 +1575,23 @@ export const aiHandlers: McpToolHandler[] = [
     handle({ args, services, collections }) {
       const col = resolveCollectionByLabel(args.collection, collections);
       const suggestions = suggestStructuralImprovements(col);
+      const proposal = suggestions.length > 0
+        ? services.proposalRegistry?.register({
+            kind: 'structural_improvement',
+            target: { collectionId: col.id, collection: col.name },
+            preview: `Structural improvements for "${col.name}" (${suggestions.length} suggestion(s)).`,
+            artifact: suggestions,
+            validation: { valid: true },
+            evidence: [`collection:${col.id}`],
+          })
+        : undefined;
       return {
         collection: col.name,
         suggestions,
         count: suggestions.length,
+        ...(proposal ? { proposalId: proposal.id, proposalHash: proposal.proposalHash } : {}),
         message: suggestions.length > 0
-          ? `${suggestions.length} structural improvement(s) suggested. Review and apply with apply_structural_improvements.`
+          ? `${suggestions.length} structural improvement(s) suggested. Review with get_proposal and apply with apply_structural_improvements.`
           : 'No structural improvements suggested. Collection looks clean.',
       };
     },
@@ -1615,6 +1638,18 @@ export const aiHandlers: McpToolHandler[] = [
       const previewHash = previewHashOf(hashParts);
       await assertPreviewFresh(args, previewHash, services, audit);
 
+      const proposalId = typeof args.proposalId === 'string' ? args.proposalId.trim() : undefined;
+      if (proposalId) {
+        const proposal = services.proposalRegistry?.get(proposalId);
+        if (!proposal || proposal.kind !== 'structural_improvement' || proposal.state !== 'pending') {
+          throw new Error(`Proposal "${proposalId}" is not a pending structural proposal; request a new preview.`);
+        }
+        if (typeof args.proposalHash === 'string' && args.proposalHash !== proposal.proposalHash) {
+          throw new Error('Proposal approval hash mismatch; request a new preview before applying.');
+        }
+        services.proposalRegistry?.claim(proposalId);
+      }
+
       // Apply structural suggestions (mutates collection in place)
       const { applied, skipped } = applyStructuralSuggestions(col, suggestions);
 
@@ -1624,6 +1659,7 @@ export const aiHandlers: McpToolHandler[] = [
       }
 
       await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
+      if (proposalId) services.proposalRegistry?.markApplied(proposalId);
       return {
         collection: col.name,
         applied,

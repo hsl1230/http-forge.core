@@ -25,6 +25,9 @@ export const GENERIC_TOOL_NAMES = {
   cancelRun: 'cancel_run',
   getRunBaseline: 'get_run_baseline',
   listRunHistory: 'list_run_history',
+  listProposals: 'list_proposals',
+  getProposal: 'get_proposal',
+  rejectProposal: 'reject_proposal',
   // Tier 4 — variable inspection
   setVariable: 'set_variable',
   // ── Collection management ──────────────────────────────────────────────

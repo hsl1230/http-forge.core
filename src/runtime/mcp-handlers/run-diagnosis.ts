@@ -2,6 +2,7 @@
 
 import { classifyRunFailures, type RunDiagnosticResult } from '../../infrastructure/analysis/run-diagnostics';
 import { buildRunFailureClusters, getRunFailureNextAction } from '../../infrastructure/analysis/run-failure-clusters';
+import { buildRunCascadeGroups } from '../../infrastructure/analysis/run-cascade';
 import { resolveRunBaseline } from '../../infrastructure/analysis/run-history';
 import { createRunDiagnosisNarrative } from '../../infrastructure/analysis/run-diagnosis-narrative';
 import {
@@ -102,7 +103,8 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
     const failures = page
       .flatMap((failure) => failure && typeof failure === 'object' ? [toFailureRecord(failure as object)] : [])
       .filter((failure): failure is RunFailureRecord => failure !== undefined);
-    const classifications = classifyRunFailures(failures.map(toDiagnosticInput));
+    const diagnosticInputs = failures.map(toDiagnosticInput);
+    const classifications = classifyRunFailures(diagnosticInputs);
     const evidencePage = buildRunFailureEvidencePage(failures, limit);
     const evidenceIdByRequest = new Map(evidencePage.evidence.map((item) => [
       `${item.requestId}\u0000${item.iteration}`,
@@ -127,6 +129,27 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
           warnings.push('AI narrative could not be generated; deterministic diagnosis is unchanged.');
         }
       }
+    }
+
+    let cascadeGroups: unknown[] = [];
+    try {
+      const suites = await services.testSuite?.getAllSuites?.() ?? [];
+      const suite = suites.find((s) => s.name === record.suiteName || s.id === record.suiteName);
+      if (suite) {
+        const evidenceIdByFailure = new Map<string, string[]>();
+        for (const classification of classifications) {
+          const id = evidenceIdByRequest.get(`${classification.requestId}\u0000${classification.iteration}`);
+          evidenceIdByFailure.set(`${classification.requestId}\u0000${classification.iteration}`, id ? [id] : []);
+        }
+        cascadeGroups = buildRunCascadeGroups({
+          results: diagnosticInputs,
+          classifications,
+          suite,
+          evidenceIdByFailure,
+        });
+      }
+    } catch {
+      // Cascade grouping is additive; never fail diagnosis if suite data is unavailable.
     }
 
     let baseline: unknown;
@@ -158,6 +181,7 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
         diagnosed: classifications.length,
         clusterCount: clusters.length,
         clusters,
+        cascadeGroups,
         ...(aiNarrative ? { aiNarrative } : {}),
         evidence: evidencePage.evidence,
         evidencePage: {

@@ -105,7 +105,8 @@ const external = [
 // Raised to 930 KB (2026-12) for MCP mutation previews/audit and the shared additive result envelope.
 // Raised to 970 KB (2026-12) for the remaining agent-native backlog: boundary redaction/budgets,
 // output schemas/profiles/resources/prompts, run history/baselines, contract validation and evaluation.
-const SIZE_BUDGET_BYTES = 970 * 1024;
+// Raised to 980 KB (2026-12) for A-07 cascade grouping and the C-04 shared proposal registry.
+const SIZE_BUDGET_BYTES = 980 * 1024;
 
 async function build() {
   const commonConfig = {

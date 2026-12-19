@@ -13,6 +13,7 @@ import { documentationHandlers } from './documentation';
 import { runDiagnosisHandlers } from './run-diagnosis';
 import { runComparisonHandlers } from './run-comparison';
 import { runHistoryHandlers } from './run-history';
+import { proposalHandlers } from './proposals';
 import { assertionRepairHandlers } from './assertion-repair';
 import { discoveryHandlers } from './discovery';
 import { environmentHandlers } from './environment';
@@ -34,6 +35,7 @@ const ALL_HANDLERS: McpToolHandler[] = [
   ...runDiagnosisHandlers,
   ...runComparisonHandlers,
   ...runHistoryHandlers,
+  ...proposalHandlers,
   ...assertionRepairHandlers,
   ...executionHandlers,
   ...collectionHandlers,

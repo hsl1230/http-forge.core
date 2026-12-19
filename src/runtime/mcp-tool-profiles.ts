@@ -28,14 +28,17 @@ const EXECUTION_SUFFIXES = [
   'run_request', 'run_folder', 'run_collection', 'run_suite',
   'get_run_status', 'get_run_summary', 'get_failed_requests', 'get_request_result',
   'compare_runs', 'diagnose_run', 'cancel_run', 'get_run_baseline', 'list_run_history',
+  'list_proposals', 'get_proposal', 'reject_proposal',
 ];
 
 const DIAGNOSE_SUFFIXES = [
   'list_collections', 'list_folders', 'list_requests', 'search_requests', 'get_request',
   'get_request_script', 'list_suites', 'get_suite', 'get_suite_node', 'list_suite_node_paths',
+  'list_proposals', 'get_proposal', 'reject_proposal',
   'run_request', 'run_folder', 'run_collection', 'run_suite',
   'get_run_status', 'get_run_summary', 'get_failed_requests', 'get_request_result',
-  'compare_runs', 'diagnose_run', 'cancel_run', 'get_run_baseline', 'list_run_history', 'explain_failure', 'heal_assertions',
+  'compare_runs', 'diagnose_run', 'cancel_run', 'get_run_baseline', 'list_run_history',
+  'list_proposals', 'get_proposal', 'reject_proposal', 'explain_failure', 'heal_assertions',
   'apply_assertion_repair', 'generate_iteration_data',
 ];
 

@@ -24,6 +24,7 @@ import { buildPromptResult, MCP_PROMPTS } from './mcp-prompts';
 import { McpRunStore } from './mcp-run-store';
 import { FileAssertionRepairAuditLog } from './mcp-audit-log';
 import { FileMcpMutationAuditLog } from './mcp-mutation-audit-log';
+import { SharedProposalRegistry } from '../infrastructure/proposals/shared-proposal-registry';
 import { listMcpResources, readMcpResource } from './mcp-resources';
 import { getMcpErrorCode } from './mcp-errors';
 import {
@@ -54,6 +55,7 @@ interface McpRuntimeInstance {
   container?: ReturnType<typeof createNodeContainer>;
   /** Per-instance async run record store (survives the lifetime of the server). */
   runStore: McpRunStore;
+  proposalRegistry: SharedProposalRegistry;
 }
 
 const instances = new Map<string, McpRuntimeInstance>();
@@ -615,6 +617,7 @@ async function dispatchTool(
           assertionRepairAuditLog: new FileAssertionRepairAuditLog(workspaceFolder),
           mcpMutationAuditLog: new FileMcpMutationAuditLog(workspaceFolder),
           auditSource: 'mcp',
+          proposalRegistry: instance.proposalRegistry,
           ...(aiProvider ? { aiProvider } : {}),
         },
         instance.runStore,
@@ -850,6 +853,7 @@ export async function createMcpRuntime(options: McpRuntimeOptions): Promise<McpR
     host,
     isRunning: false,
     runStore: new McpRunStore(),
+    proposalRegistry: new SharedProposalRegistry(),
   };
 
   instances.set(instanceId, instance);

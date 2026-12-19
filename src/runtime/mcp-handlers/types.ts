@@ -7,6 +7,7 @@
  */
 
 import type { Collection } from '../../types/collection';
+import type { SharedProposalRegistry } from '../../infrastructure/proposals/shared-proposal-registry';
 import type { McpRunStore } from '../mcp-run-store';
 import type { GenericToolName } from '../mcp-tool-schemas';
 
@@ -45,7 +46,7 @@ export type McpMutationAuditEvent = {
   previewHash?: string;
   expectedPreviewHash?: string;
   boundToPreview?: boolean;
-  reason?: 'stale-preview';
+  reason?: 'stale-preview' | 'proposal-rejected';
   source?: McpAuditSource;
   actor?: string;
   summary?: string;
@@ -91,6 +92,8 @@ export interface McpDispatchServices {
   mcpMutationAuditLog?: IMcpMutationAuditLog;
   /** Which host is calling the shared dispatcher; recorded in audit events. */
   auditSource?: McpAuditSource;
+  /** C-04 shared proposal registry (in-memory per MCP runtime). */
+  proposalRegistry?: SharedProposalRegistry;
 }
 
 /**

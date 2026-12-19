@@ -233,6 +233,44 @@ export function buildGenericTools(
       annotations: { readOnlyHint: true },
     },
     {
+      name: `${prefix}${GENERIC_TOOL_NAMES.listProposals}`,
+      description: 'List registered AI proposals (assertion repair, structural improvements) with state and preview metadata (C-04).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['assertion_repair', 'structural_improvement'], description: 'Optional proposal kind filter.' },
+          state: { type: 'string', enum: ['pending', 'applying', 'applied', 'rejected'], description: 'Optional state filter.' },
+        },
+        required: [],
+      },
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: `${prefix}${GENERIC_TOOL_NAMES.getProposal}`,
+      description: 'Get one registered AI proposal with its preview, validation and state (C-04).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          proposalId: { type: 'string', description: 'Proposal id returned by list_proposals or a preview tool.' },
+        },
+        required: ['proposalId'],
+      },
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: `${prefix}${GENERIC_TOOL_NAMES.rejectProposal}`,
+      description: 'Reject a pending registered AI proposal (C-04). Apply/reject transitions are metadata-audited; no artifact is changed.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          proposalId: { type: 'string', description: 'Proposal id to reject.' },
+          reason: { type: 'string', description: 'Optional short rejection reason.' },
+        },
+        required: ['proposalId'],
+      },
+      annotations: { idempotentHint: true },
+    },
+    {
       name: `${prefix}${GENERIC_TOOL_NAMES.getRequestResult}`,
       description:
         'Get the full result (status, body, assertions, console output) for one specific request from an async run. ' +

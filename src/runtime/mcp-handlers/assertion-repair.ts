@@ -62,6 +62,7 @@ export const assertionRepairHandlers: McpToolHandler[] = [{
         ...(proposal.runId ? { sourceRunId: proposal.runId } : {}),
       });
       await recordAiLoopMetric(services.workspaceFolder, 'proposal_rejected');
+      services.proposalRegistry?.reject(proposalId, 'Host approval was not granted.');
       throw badRequest('Assertion repair was not approved in the host prompt');
     }
     if (!runStore.claimAssertionRepairProposal(proposalId)) {
@@ -163,6 +164,7 @@ export const assertionRepairHandlers: McpToolHandler[] = [{
       verificationStatus: verification.status,
     });
     await recordAiLoopMetric(services.workspaceFolder, 'proposal_applied');
+    services.proposalRegistry?.markApplied(proposalId);
     await recordAiLoopMetric(services.workspaceFolder,
       verification.status === 'verified' ? 'verification_verified'
         : verification.status === 'unresolved' ? 'verification_failed'
