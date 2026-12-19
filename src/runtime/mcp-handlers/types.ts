@@ -25,6 +25,29 @@ export interface IAssertionRepairAuditLog {
   append(event: AssertionRepairAuditEvent): Promise<void>;
 }
 
+/**
+ * Metadata-only audit event for generic mutating tools. `apply` records an
+ * explicit non-preview write (optionally bound to a preview hash);
+ * `apply_rejected` records a stale preview hash that was refused.
+ * Previews themselves are read-only and are not audited.
+ */
+export type McpMutationAuditEvent = {
+  type: 'apply' | 'apply_rejected';
+  tool: string;
+  collectionId?: string;
+  requestId?: string;
+  target?: string;
+  previewHash?: string;
+  expectedPreviewHash?: string;
+  boundToPreview?: boolean;
+  reason?: 'stale-preview';
+};
+
+/** Append-only metadata sink for generic mutation preview/apply decisions. */
+export interface IMcpMutationAuditLog {
+  append(event: McpMutationAuditEvent): Promise<void>;
+}
+
 /** Services injected into every tool handler. */
 export interface McpDispatchServices {
   collection: import('../../types/collection').ICollectionService;
@@ -55,6 +78,8 @@ export interface McpDispatchServices {
   }) => Promise<boolean>;
   /** Optional persistent audit sink; events contain identifiers and hashes only. */
   assertionRepairAuditLog?: IAssertionRepairAuditLog;
+  /** Optional persistent audit sink for preview-bound applies / stale preview rejections. */
+  mcpMutationAuditLog?: IMcpMutationAuditLog;
 }
 
 /**

@@ -496,6 +496,7 @@ export function buildAiTools(
       name: `${prefix}${GENERIC_TOOL_NAMES.healAssertions}`,
       description:
         'Read-only assertion repair assistant. Returns the current test script, available run evidence, and optionally a validated draft; it never changes the collection. ' +
+        'Drafts prefer the configured AI provider and fall back to deterministic assertions derived from a recorded 2xx response when no provider is configured. ' +
         'Show the proposed script diff and evidence to the user, then wait for explicit user approval before calling set_request_script. ' +
         'Use after an API change causes test failures: run the request, then call heal_assertions.',
       inputSchema: {
@@ -507,7 +508,7 @@ export function buildAiTools(
           draft: {
             type: 'boolean',
             description:
-              'Optional: when true and an AI provider is configured, include a validated, approval-bound repair proposal. After showing the diff and receiving explicit user approval, apply it with apply_assertion_repair.',
+              'Optional: when true, include a validated, approval-bound repair proposal. Uses the configured AI provider when present; without one, a deterministic draft can be generated from a recorded successful (2xx) response. Error responses are reported as not deterministically repairable. After showing the diff and receiving explicit user approval, apply it with apply_assertion_repair.',
           },
         },
         required: ['collection', 'request'],

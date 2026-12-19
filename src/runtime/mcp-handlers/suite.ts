@@ -12,7 +12,19 @@ import {
   resolveRequestByLabel,
   resolveSuiteByLabel,
 } from './helpers';
+import {
+  assertPreviewFresh,
+  buildDeletePreview,
+  buildPreview,
+  previewHashOf,
+  recordAppliedMutation,
+} from './mutation-preview';
 import type { McpToolHandler } from './types';
+
+/** Deep-clone a suite so dry-run previews never mutate live state. */
+function cloneSuite<T>(suite: T): T {
+  return JSON.parse(JSON.stringify(suite)) as T;
+}
 
 // ── Suite flow-graph helpers ─────────────────────────────────────────────────
 
@@ -353,22 +365,36 @@ export const suiteHandlers: McpToolHandler[] = [
     toolNames: [GENERIC_TOOL_NAMES.updateSuiteConfig],
     async handle({ args, services }) {
       const suite = await resolveSuiteByLabel(args.suite, services);
-      if (typeof args.name === 'string' && args.name.trim()) suite.name = args.name.trim();
-      if (typeof args.description === 'string') suite.description = args.description;
+      const workSuite = args.dryRun === true ? cloneSuite(suite) : suite;
+      if (typeof args.name === 'string' && args.name.trim()) workSuite.name = args.name.trim();
+      if (typeof args.description === 'string') workSuite.description = args.description;
       if (args.nodes !== undefined) {
         if (!Array.isArray(args.nodes)) {
           throw badRequest('"nodes" must be an array when provided');
         }
-        suite.nodes = args.nodes as any[];
+        workSuite.nodes = args.nodes as any[];
       }
-      suite.config = {
-        ...suite.config,
+      workSuite.config = {
+        ...workSuite.config,
         ...(typeof args.iterations === 'number' ? { iterations: args.iterations } : {}),
         ...(typeof args.stopOnError === 'boolean' ? { stopOnError: args.stopOnError } : {}),
         ...(typeof args.delayBetweenRequests === 'number' ? { delayBetweenRequests: args.delayBetweenRequests } : {}),
       };
-      await services.testSuite.updateSuite(suite);
-      return { updated: true, suite: suite.name };
+      const audit = { tool: 'update_suite_config', target: suite.name };
+      const hashParts = ['update_suite_config', suite.id, args.name, args.description, args.nodes, args.iterations, args.stopOnError, args.delayBetweenRequests];
+      if (args.dryRun === true) {
+        return buildPreview({
+          target: { suite: suite.name },
+          before: { name: suite.name, description: suite.description, config: suite.config, nodeCount: suite.nodes?.length ?? 0 },
+          after: { name: workSuite.name, description: workSuite.description, config: workSuite.config, nodeCount: workSuite.nodes?.length ?? 0 },
+          hashParts,
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
+      await services.testSuite.updateSuite(workSuite);
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
+      return { updated: true, suite: workSuite.name };
     },
   },
 
@@ -407,18 +433,32 @@ export const suiteHandlers: McpToolHandler[] = [
     toolNames: [GENERIC_TOOL_NAMES.addSuiteNode],
     async handle({ args, services }) {
       const suite = await resolveSuiteByLabel(args.suite, services);
-      if (!Array.isArray(suite.nodes)) suite.nodes = [];
+      const workSuite = args.dryRun === true ? cloneSuite(suite) : suite;
+      if (!Array.isArray(workSuite.nodes)) workSuite.nodes = [];
       if (!args.node || typeof args.node !== 'object' || Array.isArray(args.node)) {
         throw badRequest('"node" must be an object');
       }
 
-      const { array: targetArray, pathPrefix } = resolveTargetArray(suite.nodes, args.parentPath, args.branch, 'branch');
+      const { array: targetArray, pathPrefix } = resolveTargetArray(workSuite.nodes, args.parentPath, args.branch, 'branch');
       const index = typeof args.index === 'number' ? Math.max(0, Math.min(args.index, targetArray.length)) : targetArray.length;
       targetArray.splice(index, 0, args.node as any);
-      await services.testSuite.updateSuite(suite);
-
       const path = pathPrefix ? `${pathPrefix}.${index}` : `${index}`;
-      return { added: true, suite: suite.name, path };
+      const audit = { tool: 'add_suite_node', target: `${suite.name}:${path}` };
+      const hashParts = ['add_suite_node', suite.id, args.parentPath, args.branch, index, args.node];
+      if (args.dryRun === true) {
+        return buildPreview({
+          target: { suite: suite.name, path },
+          before: { nodeCount: suite.nodes?.length ?? 0 },
+          after: { nodeCount: workSuite.nodes.length, node: args.node },
+          hashParts,
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
+      await services.testSuite.updateSuite(workSuite);
+
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
+      return { added: true, suite: workSuite.name, path };
     },
   },
 
@@ -426,15 +466,30 @@ export const suiteHandlers: McpToolHandler[] = [
     toolNames: [GENERIC_TOOL_NAMES.updateSuiteNode],
     async handle({ args, services }) {
       const suite = await resolveSuiteByLabel(args.suite, services);
-      if (!Array.isArray(suite.nodes)) suite.nodes = [];
+      const workSuite = args.dryRun === true ? cloneSuite(suite) : suite;
+      if (!Array.isArray(workSuite.nodes)) workSuite.nodes = [];
       if (!args.node || typeof args.node !== 'object' || Array.isArray(args.node)) {
         throw badRequest('"node" must be an object');
       }
 
-      const container = resolveNodeContainerAtPath(suite.nodes, args.path);
+      const container = resolveNodeContainerAtPath(workSuite.nodes, args.path);
+      const previous = container.array[container.index];
       container.array[container.index] = args.node as any;
-      await services.testSuite.updateSuite(suite);
-      return { updated: true, suite: suite.name, path: String(args.path) };
+      const audit = { tool: 'update_suite_node', target: `${suite.name}:${String(args.path)}` };
+      const hashParts = ['update_suite_node', suite.id, String(args.path), args.node];
+      if (args.dryRun === true) {
+        return buildPreview({
+          target: { suite: suite.name, path: String(args.path) },
+          before: previous,
+          after: args.node,
+          hashParts,
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
+      await services.testSuite.updateSuite(workSuite);
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
+      return { updated: true, suite: workSuite.name, path: String(args.path) };
     },
   },
 
@@ -442,11 +497,24 @@ export const suiteHandlers: McpToolHandler[] = [
     toolNames: [GENERIC_TOOL_NAMES.removeSuiteNode],
     async handle({ args, services }) {
       const suite = await resolveSuiteByLabel(args.suite, services);
-      if (!Array.isArray(suite.nodes)) suite.nodes = [];
-      const container = resolveNodeContainerAtPath(suite.nodes, args.path);
+      const workSuite = args.dryRun === true ? cloneSuite(suite) : suite;
+      if (!Array.isArray(workSuite.nodes)) workSuite.nodes = [];
+      const container = resolveNodeContainerAtPath(workSuite.nodes, args.path);
+      const audit = { tool: 'remove_suite_node', target: `${suite.name}:${String(args.path)}` };
+      const hashParts = ['remove_suite_node', suite.id, String(args.path)];
+      if (args.dryRun === true) {
+        return buildDeletePreview({
+          target: { suite: suite.name, path: String(args.path) },
+          removed: container.array[container.index],
+          hashParts: hashParts,
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
       const [removedNode] = container.array.splice(container.index, 1);
-      await services.testSuite.updateSuite(suite);
-      return { removed: true, suite: suite.name, path: String(args.path), removedType: (removedNode as any)?.type };
+      await services.testSuite.updateSuite(workSuite);
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
+      return { removed: true, suite: workSuite.name, path: String(args.path), removedType: (removedNode as any)?.type };
     },
   },
 
@@ -454,22 +522,35 @@ export const suiteHandlers: McpToolHandler[] = [
     toolNames: [GENERIC_TOOL_NAMES.moveSuiteNode],
     async handle({ args, services }) {
       const suite = await resolveSuiteByLabel(args.suite, services);
-      if (!Array.isArray(suite.nodes)) suite.nodes = [];
+      const workSuite = args.dryRun === true ? cloneSuite(suite) : suite;
+      if (!Array.isArray(workSuite.nodes)) workSuite.nodes = [];
 
-      const from = resolveNodeContainerAtPath(suite.nodes, args.fromPath);
+      const from = resolveNodeContainerAtPath(workSuite.nodes, args.fromPath);
       const movingNode = from.array[from.index];
       from.array.splice(from.index, 1);
 
-      const { array: targetArray, pathPrefix } = resolveTargetArray(suite.nodes, args.toParentPath, args.toBranch, 'toBranch');
+      const { array: targetArray, pathPrefix } = resolveTargetArray(workSuite.nodes, args.toParentPath, args.toBranch, 'toBranch');
       let targetIndex = typeof args.toIndex === 'number' ? Math.max(0, Math.min(args.toIndex, targetArray.length)) : targetArray.length;
       if (from.array === targetArray && from.index < targetIndex) {
         targetIndex -= 1;
       }
       targetArray.splice(targetIndex, 0, movingNode);
-
-      await services.testSuite.updateSuite(suite);
       const toPath = pathPrefix ? `${pathPrefix}.${targetIndex}` : `${targetIndex}`;
-      return { moved: true, suite: suite.name, fromPath: String(args.fromPath), toPath };
+      const audit = { tool: 'move_suite_node', target: `${suite.name}:${String(args.fromPath)}->${toPath}` };
+      const hashParts = ['move_suite_node', suite.id, String(args.fromPath), args.toParentPath, args.toBranch, args.toIndex];
+      if (args.dryRun === true) {
+        return buildPreview({
+          target: { suite: suite.name, fromPath: String(args.fromPath), toPath },
+          before: { nodes: suite.nodes },
+          after: { nodes: workSuite.nodes },
+          hashParts,
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
+      await services.testSuite.updateSuite(workSuite);
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
+      return { moved: true, suite: workSuite.name, fromPath: String(args.fromPath), toPath };
     },
   },
 
@@ -496,6 +577,7 @@ export const suiteHandlers: McpToolHandler[] = [
         });
       }
       if (!suite.nodes) suite.nodes = [];
+      const workNodes = args.dryRun === true ? cloneSuite(suite.nodes) : suite.nodes;
       const newNodes = newEntries.map(r => ({
         type: 'request' as const,
         name: r.name,
@@ -506,11 +588,25 @@ export const suiteHandlers: McpToolHandler[] = [
       // Compatibility wrapper over add_suite_node(type=request) semantics:
       // insertAt is interpreted as root nodes array index (not request-only index).
       const insertAt = typeof args.insertAt === 'number'
-        ? Math.max(0, Math.min(args.insertAt, suite.nodes.length))
-        : suite.nodes.length;
-      suite.nodes.splice(insertAt, 0, ...newNodes);
-
+        ? Math.max(0, Math.min(args.insertAt, workNodes.length))
+        : workNodes.length;
+      workNodes.splice(insertAt, 0, ...newNodes);
+      const audit = { tool: 'add_suite_requests', target: suite.name };
+      const hashParts = ['add_suite_requests', suite.id, insertAt, requestsToAdd];
+      if (args.dryRun === true) {
+        return buildPreview({
+          target: { suite: suite.name, insertAt },
+          before: { requests: collectRequestNodes(suite.nodes || []).map(n => n.node?.name ?? n.node?.request?.name) },
+          after: { requests: collectRequestNodes(workNodes).map(n => n.node?.name ?? n.node?.request?.name) },
+          hashParts,
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
+      suite.nodes = workNodes;
       await services.testSuite.updateSuite(suite);
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
+
       return {
         added: newEntries.length,
         suite: suite.name,
@@ -529,13 +625,14 @@ export const suiteHandlers: McpToolHandler[] = [
         throw badRequest('remove_suite_request currently supports request-only root suites. For flow suites, use get_suite/update_suite_config with the full "nodes" graph.');
       }
       if (!suite.nodes) suite.nodes = [];
-      const requestNodes = suite.nodes.filter(n => (n as any).type === 'request');
+      const workSuite = args.dryRun === true ? cloneSuite(suite) : suite;
+      const requestNodes = workSuite.nodes.filter(n => (n as any).type === 'request');
       let removed: string;
       if (typeof args.index === 'number') {
         if (args.index < 0 || args.index >= requestNodes.length) throw badRequest(`index ${args.index} is out of range`);
         const nodeToRemove = requestNodes[args.index];
         removed = (nodeToRemove as any).name || (nodeToRemove as any).request?.name;
-        suite.nodes = suite.nodes.filter(n => n !== nodeToRemove);
+        workSuite.nodes = workSuite.nodes.filter(n => n !== nodeToRemove);
       } else if (typeof args.request === 'string') {
         const q = args.request.toLowerCase();
         const nodeToRemove = requestNodes.find(n => {
@@ -544,12 +641,24 @@ export const suiteHandlers: McpToolHandler[] = [
         });
         if (!nodeToRemove) throw badRequest(`request "${args.request}" not found in suite "${suite.name}"`);
         removed = (nodeToRemove as any).name || (nodeToRemove as any).request?.name;
-        suite.nodes = suite.nodes.filter(n => n !== nodeToRemove);
+        workSuite.nodes = workSuite.nodes.filter(n => n !== nodeToRemove);
       } else {
         throw badRequest('either "index" or "request" is required');
       }
-      await services.testSuite.updateSuite(suite);
-      return { removed: true, request: removed, newRequestCount: suite.nodes.filter(n => (n as any).type === 'request').length };
+      const audit = { tool: 'remove_suite_request', target: `${suite.name}:${removed}` };
+      const hashParts = ['remove_suite_request', suite.id, args.index, args.request, removed];
+      if (args.dryRun === true) {
+        return buildDeletePreview({
+          target: { suite: suite.name, request: removed },
+          removed: { name: removed },
+          hashParts: hashParts,
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
+      await services.testSuite.updateSuite(workSuite);
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
+      return { removed: true, request: removed, newRequestCount: workSuite.nodes.filter(n => (n as any).type === 'request').length };
     },
   },
 
@@ -562,8 +671,9 @@ export const suiteHandlers: McpToolHandler[] = [
       }
       if (!Array.isArray(args.order)) throw badRequest('"order" must be an array of request names');
       const orderList = args.order as string[];
-      const requestNodes = (suite.nodes || []).filter(n => (n as any).type === 'request');
-      const nonRequestNodes = (suite.nodes || []).filter(n => (n as any).type !== 'request');
+      const workSuite = args.dryRun === true ? cloneSuite(suite) : suite;
+      const requestNodes = (workSuite.nodes || []).filter(n => (n as any).type === 'request');
+      const nonRequestNodes = (workSuite.nodes || []).filter(n => (n as any).type !== 'request');
       const sorted = [...requestNodes].sort((a, b) => {
         const aName = (a as any).request?.name || (a as any).name || '';
         const bName = (b as any).request?.name || (b as any).name || '';
@@ -573,9 +683,22 @@ export const suiteHandlers: McpToolHandler[] = [
         const br = bi === -1 ? Infinity : bi;
         return ar - br;
       });
-      suite.nodes = [...sorted, ...nonRequestNodes];
-      await services.testSuite.updateSuite(suite);
-      return { reordered: true, suite: suite.name, newOrder: sorted.map((n) => (n as any).request?.name || (n as any).name) };
+      const audit = { tool: 'reorder_suite_requests', target: suite.name };
+      const hashParts = ['reorder_suite_requests', suite.id, orderList];
+      if (args.dryRun === true) {
+        return buildPreview({
+          target: { suite: suite.name },
+          before: { order: requestNodes.map(n => (n as any).request?.name || (n as any).name) },
+          after: { order: sorted.map(n => (n as any).request?.name || (n as any).name) },
+          hashParts,
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
+      workSuite.nodes = [...sorted, ...nonRequestNodes];
+      await services.testSuite.updateSuite(workSuite);
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
+      return { reordered: true, suite: workSuite.name, newOrder: sorted.map((n) => (n as any).request?.name || (n as any).name) };
     },
   },
 
@@ -585,7 +708,19 @@ export const suiteHandlers: McpToolHandler[] = [
       const suite = await resolveSuiteByLabel(args.suite, services);
       const newName = typeof args.newName === 'string' ? args.newName.trim() : '';
       if (!newName) throw badRequest('"newName" is required');
+      const audit = { tool: 'duplicate_suite', target: suite.name };
+      if (args.dryRun === true) {
+        return buildPreview({
+          target: { suite: suite.name, newSuite: newName },
+          before: { suites: 'existing' },
+          after: { newSuite: newName, copies: suite.name },
+          hashParts: ['duplicate_suite', suite.id, newName],
+        });
+      }
+      const previewHash = previewHashOf(['duplicate_suite', suite.id, newName]);
+      await assertPreviewFresh(args, previewHash, services, audit);
       const dup = await services.testSuite.duplicateSuite(suite.id, newName);
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
       return { id: dup.id, name: dup.name, duplicatedFrom: suite.name, requestCount: (dup.nodes?.filter(n => (n as any).type === 'request').length ?? 0) };
     },
   },
@@ -593,9 +728,21 @@ export const suiteHandlers: McpToolHandler[] = [
   {
     toolNames: [GENERIC_TOOL_NAMES.deleteSuite],
     async handle({ args, services }) {
-      if (args.confirm !== true) throw badRequest('"confirm" must be true to delete a suite');
       const suite = await resolveSuiteByLabel(args.suite, services);
+      const audit = { tool: 'delete_suite', target: suite.name };
+      const hashParts = ['delete_suite', suite.id, suite.name];
+      if (args.dryRun === true) {
+        return buildDeletePreview({
+          target: { suite: suite.name },
+          removed: { id: suite.id, name: suite.name, requestCount: collectRequestNodes(suite.nodes || []).length },
+          hashParts,
+        });
+      }
+      if (args.confirm !== true) throw badRequest('"confirm" must be true to delete a suite');
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
       await services.testSuite.deleteSuite(suite.id);
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
       return { deleted: true, suite: suite.name };
     },
   },

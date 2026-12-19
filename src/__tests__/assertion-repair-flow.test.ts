@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { Collection, CollectionRequestItem } from '../types/collection';
 import type { McpDispatchServices, McpToolContext } from '../runtime/mcp-handlers/types';
 import { GENERIC_TOOL_NAMES } from '../runtime/mcp-tool-names';
@@ -193,6 +195,68 @@ describe('approved assertion repair flow', () => {
     expect(world.executions).toBe(0);
     expect(result.data.verification.status).toBe('inconclusive');
     expect(result.data.verification.reason).toContain('method is not safe');
+  });
+
+  it('does not run verification without an explicit environment even for a safe method', async () => {
+    const world = createWorld('GET');
+    const result = await handler.handle(world.context(applyArgs(world))) as {
+      data: { verification: { status: string; reason: string } };
+    };
+
+    expect(world.writes).toBe(1);
+    expect(world.executions).toBe(0);
+    expect(result.data.verification.status).toBe('inconclusive');
+    expect(result.data.verification.reason).toContain('explicit environment');
+  });
+
+  it('verifies an approved repair against a controlled local fixture server', async () => {
+    const seen: string[] = [];
+    const server = createServer((request, response) => {
+      seen.push(`${request.method} ${request.url}`);
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end('{"id":7,"name":"Ada"}');
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const address = server.address() as AddressInfo;
+    try {
+      const world = createWorld('GET');
+      (world.collection.items[0] as { url?: string }).url = `http://127.0.0.1:${address.port}/records/1`;
+      const context = world.context(applyArgs(world, { environment: 'Local QA' }));
+      context.callbacks.runRequest = async (collection) => {
+        const request = collection.items[0] as { url?: string };
+        const response = await fetch(String(request.url));
+        const passed = response.status === 200;
+        return {
+          status: response.status,
+          allPassed: passed,
+          assertions: [{ name: 'status is 200', passed, status: passed ? 'passed' : 'failed' }],
+        };
+      };
+
+      const result = await handler.handle(context) as {
+        data: { verification: {
+          status: string;
+          environment: string;
+          responseStatus?: number;
+          allPassed?: boolean;
+          after?: { assertions: Array<{ name: string; passed: boolean }> };
+        } };
+      };
+
+      expect(seen).toEqual(['GET /records/1']);
+      expect(result.data.verification).toMatchObject({
+        status: 'verified',
+        environment: 'Local QA',
+        responseStatus: 200,
+        allPassed: true,
+        after: { assertions: [{ name: 'status is 200', passed: true }] },
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   function worldContext(world: ReturnType<typeof createWorld>, overrides: Record<string, unknown> = {}) {

@@ -15,6 +15,8 @@ import {
 import { diagnoseRequest, formatDiagnostics } from '../../infrastructure/analysis/request-diagnostics';
 import { extractJsonFromLlm, withAiRetry } from '../../infrastructure/ai/ai-utils';
 import { proposeAssertionRepair } from '../../infrastructure/ai/assertion-repair';
+import { AssertionProposalValidator } from '../../infrastructure/ai/proposals/validators';
+import { generateAssertionsFromResponse } from '../../infrastructure/analysis/response-assertions';
 import { applyEnvSuggestionsToItems, detectEnvSuggestions } from '../../infrastructure/analysis/env-suggester';
 import { suggestStructuralImprovements, applyStructuralSuggestions } from '../../infrastructure/analysis/collection-enhancer';
 import { OpenApiImporter } from '../../infrastructure/openapi/openapi-importer';
@@ -33,7 +35,18 @@ import {
   resolveCollectionByLabel,
   resolveRequestByLabel,
 } from './helpers';
+import {
+  assertPreviewFresh,
+  buildPreview,
+  previewHashOf,
+  recordAppliedMutation,
+} from './mutation-preview';
 import type { McpToolHandler } from './types';
+
+/** Deep-clone a collection so dry-run previews never mutate live state. */
+function cloneCollection<T>(col: T): T {
+  return JSON.parse(JSON.stringify(col)) as T;
+}
 
 /** HTTP methods used for spec-vs-collection matching. */
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'];
@@ -109,6 +122,27 @@ function promptHeaders(value: unknown): string {
   const record: Record<string, string | string[]> = {};
   for (const [key, rendered] of entries) record[key] = rendered;
   return redactSensitiveText(JSON.stringify(redactHeaders(record)));
+}
+
+
+function firstHeaderValue(headers: unknown, name: string): string | undefined {
+  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return undefined;
+  const match = Object.entries(headers as Record<string, unknown>)
+    .find(([key]) => key.toLowerCase() === name.toLowerCase());
+  if (!match) return undefined;
+  return Array.isArray(match[1])
+    ? match[1].map((item) => String(item)).join(', ')
+    : String(match[1]);
+}
+
+interface RepairCandidate {
+  preview: string;
+  confidence: 'high' | 'medium' | 'low';
+  evidence: string[];
+  warnings: string[];
+  valid: boolean;
+  fatal: string[];
+  script: string;
 }
 
 /** Build a value-safe description of a request and its latest observed response. */
@@ -639,19 +673,53 @@ export const aiHandlers: McpToolHandler[] = [
         throw badRequest('"suggestions" must be a non-empty array of {value, varName} objects');
       }
       const suggestions = rawSuggestions as Array<{ value: string; varName: string }>;
+      const envArg = typeof args.environment === 'string' ? args.environment : undefined;
+      const envName = envArg ?? services.environmentConfig.getSelectedEnvironment();
+      const audit = { tool: 'apply_env_vars', collectionId: col.id, target: col.name };
+      const hashParts = ['apply_env_vars', col.id, suggestions, envArg];
+      if (args.dryRun === true) {
+        const dry = cloneCollection(col);
+        const counts = applyEnvSuggestionsToItems(dry.items, suggestions);
+        const changed = flattenRequests(dry)
+          .filter(({ request }) => {
+            const original = flattenRequests(col).find((r) => r.request.id === request.id)?.request;
+            return JSON.stringify(original) !== JSON.stringify(request);
+          })
+          .map(({ request }) => ({
+            id: request.id,
+            name: request.name,
+            url: request.url,
+            headers: (request.headers ?? []).map((h) => `${h.key}: ${h.value}`),
+            query: (request.query ?? []).map((q) => `${q.key}=${q.value}`),
+          }));
+        const totalReplacements = Object.values(counts).reduce((a, b) => a + b, 0);
+        return buildPreview({
+          target: { collection: col.name, environment: envName },
+          before: { collection: col.name, requests: flattenRequests(col).length },
+          after: {
+            collection: col.name,
+            environment: envName,
+            applied: suggestions.map((s) => ({ varName: s.varName, replacements: counts[s.varName] ?? 0 })),
+            totalReplacements,
+            changedRequests: changed,
+          },
+          hashParts,
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
 
       const counts = applyEnvSuggestionsToItems(col.items, suggestions);
       await services.collection.saveCollection(col);
 
       // Optionally write original values to the target environment
-      const envArg = typeof args.environment === 'string' ? args.environment : undefined;
-      const envName = envArg ?? services.environmentConfig.getSelectedEnvironment();
       if (envName) {
         for (const s of suggestions) {
           services.environmentConfig.setEnvironmentVariable(s.varName, s.value, envName);
         }
       }
 
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
       const totalReplacements = Object.values(counts).reduce((a, b) => a + b, 0);
       return {
         collection: col.name,
@@ -713,6 +781,36 @@ export const aiHandlers: McpToolHandler[] = [
         throw badRequest('"enhancements" must be a non-empty array');
       }
 
+      const audit = { tool: 'apply_request_enhancements', collectionId: col.id, target: col.name };
+      const hashParts = ['apply_request_enhancements', col.id, rawEnhancements];
+      if (args.dryRun === true) {
+        const before: Record<string, unknown> = {};
+        const after: Record<string, unknown> = {};
+        for (const item of rawEnhancements as Array<{ requestId: string; body?: string; testScript?: string }>) {
+          const flat = flattenRequests(col).find(({ request }) => request.id === item.requestId);
+          if (!flat) continue;
+          const detail = hydrateRequest(services, col.id, flat.request);
+          before[item.requestId] = {
+            name: detail.name,
+            body: detail.body?.type === 'raw' ? detail.body.content : undefined,
+            testScript: services.collection.getRequestScript(col.id, item.requestId, 'post-response') ?? '',
+          };
+          after[item.requestId] = {
+            ...(before[item.requestId] as Record<string, unknown>),
+            ...(typeof item.body === 'string' ? { body: item.body } : {}),
+            ...(typeof item.testScript === 'string' ? { testScript: item.testScript } : {}),
+          };
+        }
+        return buildPreview({
+          target: { collection: col.name, requests: (rawEnhancements as Array<{ requestId: string }>).map((e) => e.requestId) },
+          before,
+          after,
+          hashParts,
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
+
       const results: Array<{ requestId: string; applied: string[] }> = [];
 
       for (const item of rawEnhancements as Array<{ requestId: string; body?: string; testScript?: string }>) {
@@ -740,6 +838,7 @@ export const aiHandlers: McpToolHandler[] = [
         results.push({ requestId, applied });
       }
 
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
       return {
         collection: col.name,
         results,
@@ -1201,92 +1300,136 @@ export const aiHandlers: McpToolHandler[] = [
       // set_request_script.
       let repairDraft: Record<string, unknown> | undefined;
       if (args.draft === true) {
-        if (!services.aiProvider) {
-          repairDraft = { error: 'No AI provider is configured for this server.' };
-        } else {
+        const headers = isRecord(lastResponse?.responseHeaders)
+          ? Object.fromEntries(
+              Object.entries(lastResponse.responseHeaders).map(([key, value]) => [key, String(value)]),
+            )
+          : undefined;
+        const failedTests = Array.isArray(lastResponse?.failedTests)
+          ? lastResponse.failedTests.flatMap((entry) => {
+              if (!isRecord(entry) || typeof entry.name !== 'string') return [];
+              return [{
+                name: entry.name,
+                message: typeof entry.message === 'string' ? entry.message : undefined,
+              }];
+            })
+          : [];
+        const responseBody = lastResponse?.responseBody;
+        const responseBodyText = typeof responseBody === 'string'
+          ? responseBody
+          : responseBody === undefined || responseBody === null
+            ? undefined
+            : JSON.stringify(responseBody);
+        const responseStatus = typeof lastResponse?.status === 'number' ? lastResponse.status : undefined;
+        const contentType = firstHeaderValue(lastResponse?.responseHeaders, 'content-type');
+
+        let candidate: RepairCandidate | undefined;
+        if (services.aiProvider) {
           try {
-            const headers = isRecord(lastResponse?.responseHeaders)
-              ? Object.fromEntries(
-                  Object.entries(lastResponse.responseHeaders).map(([key, value]) => [key, String(value)])
-                )
-              : undefined;
-            const failedTests = Array.isArray(lastResponse?.failedTests)
-              ? lastResponse.failedTests.flatMap((entry) => {
-                  if (!isRecord(entry) || typeof entry.name !== 'string') return [];
-                  return [{
-                    name: entry.name,
-                    message: typeof entry.message === 'string' ? entry.message : undefined,
-                  }];
-                })
-              : [];
-            const responseBody = lastResponse?.responseBody;
-            const responseBodyText = typeof responseBody === 'string'
-              ? responseBody
-              : responseBody === undefined || responseBody === null
-                ? undefined
-                : JSON.stringify(responseBody);
             const proposal = await proposeAssertionRepair(services.aiProvider, {
               currentScript,
               request: { name: req.name, method: req.method, url: req.url ?? '' },
               response: lastResponse
                 ? {
-                    status: typeof lastResponse.status === 'number' ? lastResponse.status : undefined,
-                    headers,
-                    body: responseBodyText,
+                    ...(responseStatus !== undefined ? { status: responseStatus } : {}),
+                    ...(headers ? { headers } : {}),
+                    ...(responseBodyText !== undefined ? { body: responseBodyText } : {}),
                   }
                 : undefined,
               failedAssertions: failedTests,
               businessContext,
             });
-            const proposedScript = proposal.validation.valid
-              ? proposal.validation.normalized ?? proposal.artifact
-              : undefined;
-            const storedProposal = typeof proposedScript === 'string'
-              ? runStore.createAssertionRepairProposal({
-                  collectionId: col.id,
-                  requestId: req.id,
-                  requestName: req.name,
-                  ...(runIdArg ? { runId: runIdArg } : {}),
-                  ...(lastResponse ? {
-                    beforeEvidence: {
-                      ...(typeof lastResponse.status === 'number' ? { status: lastResponse.status } : {}),
-                      ...(typeof lastResponse.allPassed === 'boolean' ? { allPassed: lastResponse.allPassed } : {}),
-                      failedAssertions: failedTests.map(({ name }) => name.slice(0, 160)).slice(0, 30),
-                    },
-                  } : {}),
-                  baseScript: currentScript,
-                  proposedScript,
-                })
-              : undefined;
-            if (storedProposal && services.assertionRepairAuditLog) {
-              await services.assertionRepairAuditLog.append({
-                type: 'proposal_created',
-                proposalId: storedProposal.id,
-                proposalHash: storedProposal.proposalHash,
-                collectionId: col.id,
-                requestId: req.id,
-                ...(runIdArg ? { sourceRunId: runIdArg } : {}),
-              });
-            }
-            repairDraft = {
+            candidate = {
               preview: proposal.preview,
               confidence: proposal.confidence,
               evidence: proposal.evidence,
+              warnings: proposal.warnings,
               valid: proposal.validation.valid,
               fatal: proposal.validation.fatal,
-              warnings: proposal.warnings,
-              script: proposedScript,
-              ...(storedProposal?.beforeEvidence ? { beforeEvidence: storedProposal.beforeEvidence } : {}),
-              ...(storedProposal ? {
-                proposalId: storedProposal.id,
-                proposalHash: storedProposal.proposalHash,
-                status: 'pending-approval',
-                approvalRequired: true,
-              } : {}),
+              script: typeof proposal.validation.normalized === 'string'
+                ? proposal.validation.normalized
+                : proposal.artifact,
             };
           } catch (error) {
             repairDraft = { error: error instanceof Error ? error.message : String(error) };
           }
+        } else if (!lastResponse) {
+          repairDraft = { error: 'No AI provider is configured and no recorded response is available for a deterministic repair. Run the request first with run_request, then retry heal_assertions with its runId.' };
+        } else if (responseStatus !== undefined && responseStatus >= 400) {
+          repairDraft = { error: `No AI provider is configured. Deterministic repair is intentionally unavailable for an observed HTTP ${responseStatus} response because asserting an error response could mask a failed API call. Review the request manually or configure an AI provider.` };
+        } else {
+          const generated = generateAssertionsFromResponse({
+            ...(responseStatus !== undefined ? { status: responseStatus } : {}),
+            ...(contentType ? { contentType } : {}),
+            ...(responseBodyText !== undefined ? { body: responseBodyText } : {}),
+          });
+          if (!generated.trim()) {
+            repairDraft = { error: 'No AI provider is configured and the recorded response does not contain enough data for a deterministic repair (status, content type, or JSON body).' };
+          } else if (generated.trim() === currentScript.trim()) {
+            repairDraft = { error: 'No AI provider is configured and the recorded response already matches the current post-response script; no deterministic repair is needed.' };
+          } else {
+            const validation = await new AssertionProposalValidator().validate(generated, { targetPath: 'postResponse' });
+            candidate = {
+              preview: `Regenerate post-response script for "${req.name}" from the recorded response (no AI provider)`,
+              confidence: 'low',
+              evidence: [
+                `request:${req.method} ${req.url ?? ''}`,
+                ...(responseStatus !== undefined ? [`response-status:${responseStatus}`] : []),
+                ...(contentType ? [`response-content-type:${contentType}`] : []),
+              ],
+              warnings: ['Generated deterministically from the observed response. Confirm the assertions express the intended API contract before applying.'],
+              valid: validation.valid,
+              fatal: validation.fatal,
+              script: typeof validation.normalized === 'string' ? validation.normalized : generated,
+            };
+          }
+        }
+
+        if (candidate) {
+          const proposedScript = candidate.valid ? candidate.script : undefined;
+          const storedProposal = typeof proposedScript === 'string'
+            ? runStore.createAssertionRepairProposal({
+                collectionId: col.id,
+                requestId: req.id,
+                requestName: req.name,
+                ...(runIdArg ? { runId: runIdArg } : {}),
+                ...(lastResponse ? {
+                  beforeEvidence: {
+                    ...(responseStatus !== undefined ? { status: responseStatus } : {}),
+                    ...(typeof lastResponse.allPassed === 'boolean' ? { allPassed: lastResponse.allPassed } : {}),
+                    failedAssertions: failedTests.map(({ name }) => name.slice(0, 160)).slice(0, 30),
+                  },
+                } : {}),
+                baseScript: currentScript,
+                proposedScript,
+              })
+            : undefined;
+          if (storedProposal && services.assertionRepairAuditLog) {
+            await services.assertionRepairAuditLog.append({
+              type: 'proposal_created',
+              proposalId: storedProposal.id,
+              proposalHash: storedProposal.proposalHash,
+              collectionId: col.id,
+              requestId: req.id,
+              ...(runIdArg ? { sourceRunId: runIdArg } : {}),
+            });
+          }
+          repairDraft = {
+            preview: candidate.preview,
+            confidence: candidate.confidence,
+            evidence: candidate.evidence,
+            valid: candidate.valid,
+            fatal: candidate.fatal,
+            warnings: candidate.warnings,
+            script: proposedScript,
+            ...(storedProposal?.beforeEvidence ? { beforeEvidence: storedProposal.beforeEvidence } : {}),
+            ...(storedProposal ? {
+              proposalId: storedProposal.id,
+              proposalHash: storedProposal.proposalHash,
+              status: 'pending-approval',
+              approvalRequired: true,
+            } : {}),
+          };
         }
       }
 
@@ -1408,6 +1551,22 @@ export const aiHandlers: McpToolHandler[] = [
         order: Array.isArray(item.order) ? item.order : undefined,
       }));
 
+      const audit = { tool: 'apply_structural_improvements', collectionId: col.id, target: col.name };
+      const hashParts = ['apply_structural_improvements', col.id, rawImprovements];
+      if (args.dryRun === true) {
+        const dry = cloneCollection(col);
+        const { applied, skipped } = applyStructuralSuggestions(dry, suggestions);
+        return buildPreview({
+          target: { collection: col.name },
+          before: { items: col.items },
+          after: { applied, skipped, items: dry.items },
+          hashParts,
+        });
+      }
+
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
+
       // Apply structural suggestions (mutates collection in place)
       const { applied, skipped } = applyStructuralSuggestions(col, suggestions);
 
@@ -1416,6 +1575,7 @@ export const aiHandlers: McpToolHandler[] = [
         await services.collection.saveCollection(col);
       }
 
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
       return {
         collection: col.name,
         applied,
