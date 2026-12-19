@@ -3,6 +3,7 @@
  */
 
 import { GENERIC_TOOL_NAMES } from '../mcp-tool-schemas';
+import { withMcpResultEnvelope } from '../mcp-result-envelope';
 import type { CollectionFolderItem, CollectionRequestItem } from '../../types/collection';
 import { validateJavaScript } from '../../infrastructure/ai/proposals/validators';
 import { enumerateFolders, flattenRequests, hydrateRequest } from './helpers';
@@ -88,11 +89,17 @@ export const requestHandlers: McpToolHandler[] = [
           before[key] = (detail as unknown as Record<string, unknown>)[key];
           after[key] = updates[key];
         }
-        return buildPreview({
+        return withMcpResultEnvelope(buildPreview({
           target,
           before,
           after,
           hashParts: ['update_request', col.id, req.id, updates],
+        }), {
+          summary: `Preview only: update_request would change request "${req.name}". No changes were written.`,
+          artifacts: [],
+          warnings: [],
+          truncated: false,
+          nextActions: [],
         });
       }
 
@@ -100,7 +107,13 @@ export const requestHandlers: McpToolHandler[] = [
       await assertPreviewFresh(args, previewHash, services, { tool: 'update_request', collectionId: col.id, requestId: req.id, target: req.name });
       await services.collection.updateRequest(col.id, req.id, updates);
       await recordAppliedMutation(services, { tool: 'update_request', collectionId: col.id, requestId: req.id, target: req.name }, previewHash, typeof args.previewHash === 'string' && args.previewHash === previewHash);
-      return { updated: true, request: req.name };
+      return withMcpResultEnvelope({ updated: true, request: req.name }, {
+        summary: `Updated request "${req.name}".`,
+        artifacts: [],
+        warnings: [],
+        truncated: false,
+        nextActions: [],
+      });
     },
   },
 
@@ -199,7 +212,35 @@ export const requestHandlers: McpToolHandler[] = [
         const item = allItems.find((i) => i.id === nameOrId || i.name === nameOrId);
         return item?.id ?? nameOrId;
       });
+      const audit = { tool: 'reorder_collection_items', collectionId: col.id, target: parentId ?? col.name };
+      const hashParts = ['reorder_collection_items', col.id, parentId, resolvedIds];
+      const beforeOrder = allItems.map((i) => ({ id: i.id, name: i.name }));
+      const orderedIds = [
+        ...resolvedIds.filter((id) => allItems.some((i) => i.id === id)),
+        ...allItems.filter((i) => !resolvedIds.includes(i.id)).map((i) => i.id),
+      ];
+      const afterOrder = orderedIds.map((id) => {
+        const item = allItems.find((i) => i.id === id);
+        return { id, name: item?.name };
+      });
+      if (args.dryRun === true) {
+        return withMcpResultEnvelope(buildPreview({
+          target: { collection: col.name, folder: args.folder ?? null },
+          before: { order: beforeOrder },
+          after: { order: afterOrder },
+          hashParts,
+        }), {
+          summary: `Preview only: reorder_collection_items would change the order in "${col.name}". No changes were written.`,
+          artifacts: [],
+          warnings: [],
+          truncated: false,
+          nextActions: [],
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
       await services.collection.reorderItems(col.id, parentId, resolvedIds);
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
       return { reordered: true, collection: col.name, order: args.order };
     },
   },

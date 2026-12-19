@@ -23,6 +23,7 @@ import {
 import { buildPromptResult, MCP_PROMPTS } from './mcp-prompts';
 import { McpRunStore } from './mcp-run-store';
 import { FileAssertionRepairAuditLog } from './mcp-audit-log';
+import { FileMcpMutationAuditLog } from './mcp-mutation-audit-log';
 import { getMcpErrorCode } from './mcp-errors';
 import {
   filterMcpToolsForProtocol,
@@ -575,6 +576,7 @@ async function dispatchTool(
           resultStorage: new ResultStorageService(container.config),
           workspaceFolder,
           assertionRepairAuditLog: new FileAssertionRepairAuditLog(workspaceFolder),
+          mcpMutationAuditLog: new FileMcpMutationAuditLog(workspaceFolder),
           ...(aiProvider ? { aiProvider } : {}),
         },
         instance.runStore,

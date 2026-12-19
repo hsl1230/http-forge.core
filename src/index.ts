@@ -42,8 +42,17 @@ export type { McpPromptArg, McpPromptDef, PromptResult } from './runtime/mcp-pro
 export { McpRunStore } from './runtime/mcp-run-store';
 export { MCP_ERROR_CODES, McpToolError, getMcpErrorCode } from './runtime/mcp-errors';
 export type { McpErrorCode } from './runtime/mcp-errors';
+export { createMcpResultEnvelope, withMcpResultEnvelope } from './runtime/mcp-result-envelope';
+export type {
+  McpNextAction,
+  McpOperationStatus,
+  McpResultEnvelope,
+  McpResultEnvelopeOptions,
+} from './runtime/mcp-result-envelope';
 export type { McpRunRecord } from './runtime/mcp-run-store';
 export { FileAssertionRepairAuditLog } from './runtime/mcp-audit-log';
+export { FileMcpMutationAuditLog } from './runtime/mcp-mutation-audit-log';
+export type { McpMutationAuditEvent, IMcpMutationAuditLog } from './runtime/mcp-handlers/types';
 export type { AssertionRepairAuditEvent, IAssertionRepairAuditLog } from './runtime/mcp-handlers/types';
 export { buildMcpToolList, decodeCursor, encodeCursor } from './runtime/mcp-tool-builder';
 export type { McpTool } from './runtime/mcp-tool-builder';

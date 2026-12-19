@@ -102,7 +102,8 @@ const external = [
 // Raised to 904 KB (2026-12) for diagnosis paging and bounded MCP run waiting.
 // Raised to 912 KB (2026-12) for persisted run comparison and structured MCP errors.
 // Raised to 920 KB (2026-12) for shared prompt-boundary redaction and deterministic assertion-repair fallback.
-const SIZE_BUDGET_BYTES = 920 * 1024;
+// Raised to 930 KB (2026-12) for MCP mutation previews/audit and the shared additive result envelope.
+const SIZE_BUDGET_BYTES = 930 * 1024;
 
 async function build() {
   const commonConfig = {

@@ -3,6 +3,7 @@
  */
 
 import { GENERIC_TOOL_NAMES } from '../mcp-tool-schemas';
+import { withMcpResultEnvelope } from '../mcp-result-envelope';
 import {
   badRequest,
   decodeFolderPath,
@@ -18,7 +19,7 @@ export const inspectionHandlers: McpToolHandler[] = [
   {
     toolNames: [GENERIC_TOOL_NAMES.listCollections],
     handle({ collections }) {
-      return {
+      const payload = {
         collections: collections.map((c) => ({
           name: c.name,
           id: c.id,
@@ -26,6 +27,13 @@ export const inspectionHandlers: McpToolHandler[] = [
           requestCount: flattenRequests(c).length,
         })),
       };
+      return withMcpResultEnvelope(payload, {
+        summary: `Found ${payload.collections.length} collection(s).`,
+        artifacts: [],
+        warnings: [],
+        truncated: false,
+        nextActions: [],
+      });
     },
   },
 
@@ -114,7 +122,7 @@ export const inspectionHandlers: McpToolHandler[] = [
       const req = hydrateRequest(services, col.id, resolveRequestByLabel(args.request, col));
       const preScript = services.collection.getRequestScript(col.id, req.id, 'pre-request') ?? '';
       const postScript = services.collection.getRequestScript(col.id, req.id, 'post-response') ?? '';
-      return {
+      const payload = {
         id: req.id,
         name: req.name,
         method: req.method,
@@ -129,6 +137,13 @@ export const inspectionHandlers: McpToolHandler[] = [
         },
         hint: 'Use update_request to modify fields, set_request_script to modify scripts, or run_request to execute it.',
       };
+      return withMcpResultEnvelope(payload, {
+        summary: `Read request "${payload.name}".`,
+        artifacts: [],
+        warnings: [],
+        truncated: false,
+        nextActions: [],
+      });
     },
   },
 ];

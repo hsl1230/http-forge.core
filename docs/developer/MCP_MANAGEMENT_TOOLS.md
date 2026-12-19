@@ -1478,6 +1478,84 @@ Tier 5 — Agentic AI + gap-closure (added v0.6)
   generate_scenarios, heal_assertions, apply_assertion_repair, generate_iteration_data
 ```
 
+## Shared result envelope (B-01)
+
+Both MCP servers (the core runtime and the VS Code extension) dispatch the same
+handlers and therefore use the single shared helper in
+`src/runtime/mcp-result-envelope.ts`:
+
+- `createMcpResultEnvelope({ summary, data, ... })` — for tools that are
+  envelope-first (no legacy top-level fields). Used by `diagnose_run`,
+  `compare_runs`, and `apply_assertion_repair`.
+- `withMcpResultEnvelope(payload, { summary, ... })` — additive migration for
+  existing tools. It keeps the tool's legacy top-level fields and adds:
+
+  ```json
+  {
+    "status": "success",
+    "summary": "human-readable operation summary",
+    "data": { "...": "the complete legacy payload" },
+    "artifacts": [],
+    "warnings": [],
+    "truncated": false,
+    "nextActions": []
+  }
+  ```
+
+Every envelope has these keys, with `status` limited to `success`, `running`
+or `error` and **describing the tool operation**, not the domain outcome. A
+successful diagnosis of a failed run is `status: "success"`; the run's own
+state remains in `data.runStatus` / `data.status`. `nextActions` entries are
+`{ tool, args, why }`.
+
+First covered tools: `list_collections` and `get_request` (read),
+`run_request` (run), and `update_request` including its `dryRun` preview
+(mutation). Existing field names stay available at the top level. If a legacy
+field collides with a reserved envelope key (`status`, `summary`, `data`,
+`artifacts`, `warnings`, `truncated`, `nextActions`), the envelope value wins
+at the top level and the original legacy value remains in `data` — for
+example `run_request`'s HTTP status is `data.status`. No legacy field is
+removed from the payload.
+
+Migration guidance: prefer `withMcpResultEnvelope` for tools that already have
+stable result shapes; keep the legacy fields until a major-version migration.
+New tools may use `createMcpResultEnvelope` directly. `diagnose_run`'s
+`nextActions`/`truncated` follow-up behavior remains the model for paged
+results.
+
+### Mutation previews (`dryRun` / `previewHash`)
+
+Mutating generic tools accept `dryRun: true` to compute the proposed change
+without writing anything, and `previewHash` to bind a later apply to that exact
+preview:
+
+- Preview responses include `preview: true`, `dryRun: true`, `target`, a
+  structured line `diff`, the SHA-256 `previewHash`, optional `validation`, and
+  a `hint`. Delete previews additionally set `requiresConfirmation: true`.
+  Previews are read-only: they never call collection/suite/environment write
+  methods, never persist, and are not written to the audit log.
+- Applying without `dryRun` is an explicit write. If `previewHash` is omitted,
+  the call still applies for backward compatibility and the audit event records
+  `boundToPreview: false`. If it matches the current computed hash, the audit
+  event records `boundToPreview: true`. If the target or proposal changed so
+  the hash no longer matches, the call fails with `NEEDS_APPROVAL` and records
+  `apply_rejected` with `reason: "stale-preview"`; request a new preview.
+- Deletes continue to require `confirm: true`; a preview never deletes.
+- Audit events are appended as metadata-only JSONL to
+  `.http-forge/audit/mutations.jsonl` (tool, target/identifiers, hash,
+  `boundToPreview` or rejection reason, timestamp) — never request bodies or
+  environment values. Both the core runtime and the VS Code MCP executor wire
+  the same `FileMcpMutationAuditLog`.
+- Safety annotations are unchanged: deletes keep `destructiveHint: true`, and
+  previewable tools advertise the uniform `dryRun`/`previewHash` inputs added
+  by `withMutationPreviewSchema`.
+
+Covered tools include request updates/deletes/script writes/reorder,
+collection rename/delete/folder delete, suite config/node/request
+create/update/remove/move/reorder/duplicate/delete, environment
+create/delete/variable set/unset/global set, `apply_env_vars`,
+`apply_request_enhancements`, and `apply_structural_improvements`.
+
 ### `diagnose_run`
 
 Call `diagnose_run({ runId })` after an async run completes to get a deterministic

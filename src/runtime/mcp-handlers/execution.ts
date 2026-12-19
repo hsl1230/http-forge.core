@@ -4,6 +4,7 @@
  */
 
 import { GENERIC_TOOL_NAMES } from '../mcp-tool-schemas';
+import { withMcpResultEnvelope } from '../mcp-result-envelope';
 import {
   applyMcpBodyTruncation,
   badRequest,
@@ -24,6 +25,23 @@ function parseWaitMs(args: Record<string, unknown>): number | undefined {
     throw badRequest('"waitMs" must be a non-negative number');
   }
   return Math.min(MCP_MAX_WAIT_MS, Math.floor(args.waitMs));
+}
+
+/** Add the shared envelope to a completed run_request result. */
+function wrapRunRequestResult(result: unknown, requestName: string): unknown {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return result;
+  const record = result as Record<string, unknown>;
+  const pending = record.status === 'running' && typeof record.runId === 'string';
+  return withMcpResultEnvelope(record, {
+    status: pending ? 'running' : 'success',
+    summary: pending
+      ? `Request "${requestName}" is still running.`
+      : `Request "${requestName}" finished execution.`,
+    artifacts: [],
+    warnings: [],
+    truncated: record.truncated === true,
+    nextActions: [],
+  });
 }
 
 async function executeWithOptionalWait(
@@ -83,7 +101,7 @@ export const executionHandlers: McpToolHandler[] = [
       }
       const include = Array.isArray(args.include) ? (args.include as string[]) : [];
       return executeWithOptionalWait(ctx, (runArgs) => callbacks.runRequest(col, match!.request.id, runArgs))
-        .then((r) => applyMcpBodyTruncation(r, include));
+        .then((r) => wrapRunRequestResult(applyMcpBodyTruncation(r, include), match!.request.name));
     },
   },
 
