@@ -92,7 +92,10 @@ const external = [
 // (move/merge/reorder/duplicate/remove), the shared mock-server module
 // (collection/AI/OpenAPI routes), coverage report + trend + HTML export, and
 // HAR response-sample assertion generation (~19 KB minified).
-const SIZE_BUDGET_BYTES = 866 * 1024;
+// Raised to 874 KB (2026-12) for HAR capture matching/import: API-only
+// resource classification, existing-request template matching, host-matching
+// environment resolution/creation, and history recording (~7 KB minified).
+const SIZE_BUDGET_BYTES = 874 * 1024;
 
 async function build() {
   const commonConfig = {

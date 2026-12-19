@@ -33,7 +33,7 @@
 | **Directory-format suites** | Suites persist as `{suite-id}/suite.json` with optional external `scripts/*.js` and `blocks/*.block.json`; external content is resolved lazily (expand/edit/execute) and legacy flat `*.suite.json` files migrate on save | Git-friendly, reviewable test suites that scale beyond one large JSON file |
 | **AI-readable result artifacts** | Completed runs can produce HTML, JUnit XML, and `run-summary.md` summaries from persisted artifacts | CI publishing and AI-assisted failure analysis |
 | **API discovery from source code** | `ApiDiscoveryService` scans Express, NestJS, Fastify, Lambda, Spring, and FastAPI projects and returns deterministic, provenance-tagged endpoints | Generate requests/test suites from a backend repo with no OpenAPI spec |
-| **Workflow & drift automation** | Discover auth/CRUD chains, generate test suites and `.flow.js` artifacts, and 3-way-diff regenerated content against user edits | Self-maintaining generated test suites |
+| **Workflow & drift automation** | Discover auth/CRUD chains, generate persisted test suites, and 3-way-diff regenerated content against user edits | Self-maintaining generated test suites |
 | **AI API design** | `ApiArchitectService.designFromIntent` designs an OpenAPI spec from plain English and packages it as collection + suite + flow + docs | Greenfield API design and review |
 | **Mock server & coverage** | Collection/AI/OpenAPI mock routes with a local server port (`createMockServer`), plus endpoint coverage, run-over-time trends, and HTML export | Local development and coverage dashboards before the backend is ready |
 | **WebSocket & Socket.IO execution** | Raw WebSocket and Socket.IO requests execute headlessly with saved messages, frame transcripts, scripts, and assertions; mixed with HTTP in collections and suites | API testing for real-time endpoints |
@@ -51,7 +51,7 @@
 ### Latest platform capabilities
 
 - API discovery from source code for six frameworks with provenance and confidence scoring.
-- Workflow generation for auth and CRUD chains, along with persisted test suites (`{suite-id}/suite.json`) and runnable `.flow.js` artifacts.
+- Workflow generation for auth and CRUD chains, along with persisted test suites (`{suite-id}/suite.json`). The legacy `.flow.js` artifact emitter remains exported, but the standalone `http-forge.flow` runner is archived.
 - Drift detection and 3-way merge logic that can regenerate stale suite content while preserving intentional edits.
 - Intent-to-API design via `ApiArchitectService.designFromIntent`, turning plain-English requirements into OpenAPI, collection, suite, flow, and docs outputs.
 - Directory-format test suites with lazy external scripts/blocks (`materializeExternalContent` / `resolveSuiteDirectory`), safe save/delete isolation, and execution-time resolution for single and multi-suite runs.
@@ -206,7 +206,7 @@ Learn more:
 
 - `discoverWorkflows` detects cross-request chains from discovered endpoints — **AUTH** (token-producer → protected dependents, `authToken` variable) and **CRUD** (POST `/x` → `/{id}` operations).
 - `generateSuiteFromEndpoints` / `suiteIdFromName` produce a persisted test suite (`{suite-id}/suite.json`) with one request node per endpoint, each asserting the discovered status code. Generated suites are tagged `ai_generated: true` + `derived_from: <endpointId>`.
-- `generateFlowFromEndpoints` emits a runnable `.flow.js` artifact for the `http-forge.flow` runner.
+- `generateFlowFromEndpoints` remains as a legacy secondary emitter for `.flow.js`; the `http-forge.flow` standalone runner is archived, so `.suite.json` is the supported executable format.
 
 ### Drift Engine (Phase 2b)
 
@@ -216,7 +216,7 @@ Learn more:
 
 ### API Architect (Phase 4 / Layer 8)
 
-- `ApiArchitectService.designFromIntent(intent, opts)` — an AI designs an OpenAPI 3.0 spec from a plain-English intent, it is imported via `OpenApiImporter.importFromString`/`importFromUrl`, converted to discovered endpoints, and a reviewable package is generated: a test suite (one node per endpoint), a `.flow.js`, discovered workflow chains, markdown docs, and a round-trip OpenAPI export — all tagged `ai_generated: true`.
+- `ApiArchitectService.designFromIntent(intent, opts)` — an AI designs an OpenAPI 3.0 spec from a plain-English intent, it is imported via `OpenApiImporter.importFromString`/`importFromUrl`, converted to discovered endpoints, and a reviewable package is generated: a test suite (one node per endpoint), a legacy `.flow.js` artifact, discovered workflow chains, markdown docs, and a round-trip OpenAPI export — all tagged `ai_generated: true`.
 - `collectionToEndpoints` converts a collection into `DiscoveredApi[]` so the same workflow/CRUD machinery works on collections too.
 - CLI surface: `http-forge architect "<intent>"`; MCP tool: `design_api_from_intent`.
 
@@ -255,6 +255,9 @@ Platform-independent helpers exported for the CLI, extension, and MCP:
   - `applyStructuralSuggestions` applies `rename`, `duplicate`, `merge`, `move`, `reorder`, and `remove` in place.
 - **Response assertions from captures** (`src/infrastructure/analysis/response-assertions.ts`)
   - `generateAssertionsFromResponse({ status, contentType, body })` produces deterministic `pm.test()` status/content-type/JSON-shape assertions; `parseHar(har, { generateAssertions: true })` attaches them as per-request post-response scripts.
+- **HAR capture matching and import** (`src/infrastructure/parsers/har-parser.ts`, `har-importer.ts`)
+  - `parseHar` extracts request details plus observed response status/text/time, headers, cookies, body, and Playwright resource type. `isApiHarEntry` classifies API (`xhr`/`fetch`) vs static resources, and `buildHarCollection` builds either host-grouped or flat collections.
+  - `importHarCaptures(services, requests, options)` matches captures to existing collection requests by method, host template, path template (`:param`/`{{var}}` segments, optional segments), and parameter enum/pattern constraints; matched captures are recorded as request history under the host-matching environment (creating one with `baseUrl` when none matches), while unmatched captures are returned as a new collection.
 
 ## 🔀 Suite Flow Nodes
 

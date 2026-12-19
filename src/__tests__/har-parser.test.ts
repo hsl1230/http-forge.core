@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { harToCollection, parseHar } from '../infrastructure/parsers/har-parser';
+import { harToCollection, isApiHarEntry, parseHar } from '../infrastructure/parsers/har-parser';
 
 const SAMPLE_HAR = {
   log: {
@@ -132,6 +132,40 @@ describe('parseHar', () => {
     const { collection } = parseHar(SAMPLE_HAR);
     const apiFolder = collection.items.find((f: any) => f.name === 'api.example.com') as any;
     expect(apiFolder.items[0].scripts).toBeUndefined();
+  });
+
+  it('extracts observed response headers and cookies', () => {
+    const { requests } = parseHar({
+      log: {
+        version: '1.2',
+        entries: [
+          {
+            request: { method: 'GET', url: 'https://api.example.com/x', headers: [] },
+            response: {
+              status: 200,
+              statusText: 'OK',
+              headers: [{ name: 'X-Trace', value: 'abc' }],
+              cookies: [{ name: 'sid', value: '1' }],
+              content: { mimeType: 'application/json', text: '{}' },
+            },
+          },
+        ],
+      },
+    });
+    expect(requests[0].responseStatusText).toBe('OK');
+    expect(requests[0].responseHeaders).toEqual([{ key: 'X-Trace', value: 'abc', enabled: true }]);
+    expect(requests[0].responseCookies).toEqual([{ key: 'sid', value: '1', enabled: true }]);
+  });
+
+  it('classifies Playwright API resource types and static resources', () => {
+    expect(isApiHarEntry({ _resourceType: 'fetch' })).toBe(true);
+    expect(isApiHarEntry({ _resourceType: 'xhr' })).toBe(true);
+    expect(isApiHarEntry({ _resourceType: 'image' })).toBe(false);
+    expect(isApiHarEntry({ _resourceType: 'stylesheet' })).toBe(false);
+    expect(isApiHarEntry({ _resourceType: 'script' })).toBe(false);
+    expect(isApiHarEntry({ _resourceType: 'document' })).toBe(false);
+    expect(isApiHarEntry({ response: { content: { mimeType: 'image/png' } } })).toBe(false);
+    expect(isApiHarEntry({ response: { content: { mimeType: 'application/json' } } })).toBe(true);
   });
 
   it('generateAssertions derives a post-response script from the observed response', () => {

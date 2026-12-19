@@ -482,7 +482,12 @@ export type { ITestSuiteStore, SuiteRequestEntry } from './infrastructure/test-s
 // ============================================================
 // Parsers - Collection format parsers
 // ============================================================
-export { harToCollection, HttpForgeParser, parseHar } from './infrastructure/parsers';
+export {
+    buildHarCollection, harToCollection, HttpForgeParser, importHarCaptures, isApiHarEntry, parseHar
+} from './infrastructure/parsers';
+export type {
+    HarCaptureImportOptions, HarCaptureImportResult, HarImportServices, HarMatchedRecord
+} from './infrastructure/parsers';
 export type { HarImportOptions, HarJsonBody, ParsedHarRequest } from './infrastructure/parsers';
 
 // ============================================================

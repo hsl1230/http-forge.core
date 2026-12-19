@@ -238,7 +238,7 @@ import { runQaCheck, qaEndpointKey, renderQaReportTable } from '@http-forge/core
 ```
 
 - `ApiDiscoveryService` orchestrates injected providers; every `DiscoveredApi` carries `provenance` (framework, source file:line) and `confidence`. Providers are deterministic (sorted method/path/file, no timestamps) and locked by golden fixtures.
-- `generateSuiteFromEndpoints` emits a `.suite.json` (one request node per endpoint asserting the discovered status code) tagged `ai_generated:true` + `derived_from:<endpointId>`; `generateFlowFromEndpoints` emits a runnable `.flow.js`.
+- `generateSuiteFromEndpoints` emits a `.suite.json` (one request node per endpoint asserting the discovered status code) tagged `ai_generated:true` + `derived_from:<endpointId>`; `generateFlowFromEndpoints` is retained as a legacy secondary `.flow.js` artifact (the standalone `http-forge.flow` runner is archived — use the persisted suite).
 - `ApiArchitectService.designFromIntent(intent, opts)` has an AI design an OpenAPI 3.0 spec, imports it via `OpenApiImporter.importFromString`/`importFromUrl`, and packages collection + suite + flow + workflow chains + docs; `collectionToEndpoints` bridges collections into the same discovery machinery.
 - `runQaCheck(services, workspaceFolder, opts)` runs the one-shot QA gate: freshness/drift check, source discovery, idempotent request creation (matched by method + path, never duplicated), deterministic `QA <collection>` suite generation, live execution, and a CI-friendly `QaCheckReport` (`pass` / `fail` / `drift` / `dry-run`, per-endpoint expected-vs-actual, low-confidence list). Optional `aiAssertions` pass (needs `aiProvider`) proposes LLM-written assertions as reviewable suggestions; `renderQaReportTable(report)` renders the human summary.
 
@@ -285,7 +285,7 @@ These tools scan a backend project's source code (no OpenAPI spec involved) and 
 | `generate_workflow` | Persist the discovered workflow chains as a suite whose `nodes` graph encodes them (request/if/script nodes) |
 | `check_drift` | Check whether a project has drifted since its discovery index (git HEAD hash, else source-mtime vs `scannedAt`) |
 | `propose_update` | Phase 2b loop: propose a regeneration for suites affected by stale endpoint ids; `apply:true` computes the merged 3-way-diff content for non-conflicting proposals (developer approves) |
-| `design_api_from_intent` | Architect a whole REST API from a plain-English intent: AI designs an OpenAPI spec → imported as a collection → packages suite + `.flow.js` + workflow chains + docs. Requires `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` |
+| `design_api_from_intent` | Architect a whole REST API from a plain-English intent: AI designs an OpenAPI spec → imported as a collection → packages suite + legacy `.flow.js` + workflow chains + docs. Requires `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` |
 | `review_suite` | Phase 3 review gate: deterministic review rules over a completed run (error/warn/info findings); CI/PR fail on `summary.pass === false` |
 
 ---

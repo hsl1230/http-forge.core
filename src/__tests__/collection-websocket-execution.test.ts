@@ -492,6 +492,53 @@ describe('runRequest WebSocket execution', () => {
             expect.objectContaining({ direction: 'in', data: 'welcome' }),
         ]));
     });
+
+    it('applies WebSocket run overrides to a persisted HTTP request', async () => {
+        const prepared = createRunWorkspace('http-forge-ws-override-');
+        workspace = prepared.workspace;
+        const { assets } = prepared;
+
+        const store = new FolderCollectionStore(join(assets, 'collections'));
+        await store.save({
+            id: 'override-collection',
+            name: 'Override collection',
+            // Persisted as a plain HTTP request: the unsaved editor state is what
+            // turns this run into a WebSocket execution.
+            items: [{
+                id: 'plain-http',
+                type: 'request',
+                name: 'Plain HTTP',
+                requestType: 'http',
+                method: 'GET',
+                url: 'http://127.0.0.1:1/never',
+            }],
+        });
+
+        const result = await runRequest({
+            workspaceFolder: workspace,
+            collectionId: 'override-collection',
+            requestId: 'plain-http',
+            requestType: 'websocket',
+            method: 'GET',
+            url,
+            websocket: {
+                protocol: 'websocket',
+                messages: [{ id: 'hello', type: 'text', data: 'hello' }],
+                settings: { responseTimeout: 50 },
+            },
+        }) as {
+            status: number;
+            ok: boolean;
+            body: WebSocketRunTranscript;
+        };
+
+        expect(result.status).toBe(101);
+        expect(result.ok).toBe(true);
+        expect(result.body.frames).toEqual(expect.arrayContaining([
+            expect.objectContaining({ direction: 'out', data: 'hello' }),
+            expect.objectContaining({ direction: 'in', data: 'welcome' }),
+        ]));
+    });
 });
 
 describe('mixed HTTP and WebSocket collection execution', () => {

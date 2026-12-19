@@ -154,7 +154,9 @@ export interface GenerateFlowOptions {
 
 /**
  * Generate a `.flow.js` source string from discovered endpoints using the
- * `http-forge.flow` runtime API (`f.send` / `f.expect` / `f.set` / `f.get`).
+ * archived `http-forge.flow` runtime API (`f.send` / `f.expect` / `f.set` / `f.get`).
+ * Retained as a legacy secondary artifact; `.suite.json` is the supported
+ * executable format.
  * Every flow is tagged `ai_generated: true` + `derived_from: <endpointId>` in
  * the header comment (the Phase 2b drift hook).
  */

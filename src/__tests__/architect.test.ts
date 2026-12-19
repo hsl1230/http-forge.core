@@ -183,7 +183,7 @@ describe('ApiArchitectService.designFromIntent', () => {
     const requestNodes = result.suite.nodes.filter((node) => node.type === 'request');
     expect(requestNodes).toHaveLength(4);
 
-    // Flow: runnable artifact, tagged ai_generated.
+    // Flow: legacy artifact, tagged ai_generated.
     expect(result.flow).toContain('ai_generated: true');
     expect(result.flow).toContain('await f.send');
 

@@ -350,7 +350,7 @@ export function buildAiTools(
         'Runs the full architect flow in one call: the AI designs an OpenAPI 3.0 spec ' +
         '(endpoints + DTO schemas + auth), it is imported as a new collection, and the ' +
         'package is generated — a test suite (one node per endpoint asserting the ' +
-        'designed status code), a runnable .flow.js, discovered workflow chains (auth/CRUD), ' +
+        'designed status code), a legacy .flow.js artifact, discovered workflow chains (auth/CRUD), ' +
         'markdown docs, and a round-trip OpenAPI export. Everything is tagged ai_generated:true.\n\n' +
         'By default only the collection is persisted (the design artifact) and the rest of ' +
         'the package is returned for review. Pass "apply": true to ALSO persist the suite ' +
@@ -382,7 +382,7 @@ export function buildAiTools(
           },
           flowOut: {
             type: 'string',
-            description: 'When apply is true, write the .flow.js artifact to this workspace-relative path.',
+            description: 'When apply is true, write the legacy .flow.js artifact to this workspace-relative path (the standalone flow runner is archived).',
           },
           docsOut: {
             type: 'string',
