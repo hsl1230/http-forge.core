@@ -21,6 +21,7 @@ export const proposalHandlers: McpToolHandler[] = [
         proposalHash: p.proposalHash,
         target: p.target,
         preview: p.preview,
+        ...(p.diff ? { diff: p.diff } : {}),
         createdAt: p.createdAt,
         updatedAt: p.updatedAt,
         ...(p.rejectionReason ? { rejectionReason: p.rejectionReason } : {}),

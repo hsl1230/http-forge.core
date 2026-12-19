@@ -82,5 +82,16 @@ export async function dispatchGenericTool(
   // optional detail projection, then enforce the shared byte budget.
   const redacted = redactMcpResult(result);
   const projected = applyMcpDetailProjection(redacted, args.detail);
-  return applyMcpOutputBudget(projected);
+  const bounded = applyMcpOutputBudget(projected);
+  if (bounded && typeof bounded === 'object' && !Array.isArray(bounded)) {
+    const record = bounded as Record<string, unknown>;
+    if (record.truncated === true && Array.isArray(record.nextActions) && record.nextActions.length === 0 && args.detail !== 'summary') {
+      record.nextActions = [{
+        tool,
+        args: { ...args, detail: 'summary' },
+        why: 'The result was truncated by the MCP output budget; request detail:"summary" for a compact projection.',
+      }];
+    }
+  }
+  return bounded;
 }

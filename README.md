@@ -180,7 +180,10 @@ http-forge run collection "MyApi" --env staging --exit-code
 - **Workspace skills** — `list_skills` / `get_skill` expose `.http-forge/skills/**/*.md`, and the same skills are injected into AI prompts via the shared knowledge context.
 - **Failure diagnosis** — `explain_failure` runs deterministic request/environment/auth/header/URL diagnostic checks before asking the LLM for a human-readable diagnosis and suggested fixes.
 - **Review gate** — `review_suite` runs deterministic review rules (response leaks, server errors, failed assertions, missing assertions, etc.) over a completed run and returns error/warn/info findings for use as a CI/PR gate.
-- **MCP prompts** — `analyze-test-failure`, `suggest-assertions`, and `review-collection` return structured `messages[]` that the MCP host passes to its connected LLM for deep analysis.
+- **MCP prompts and resources** — `analyze-test-failure`, `suggest-assertions`, `review-collection`, `diagnose-and-repair`, `drift-maintenance`, `assertion-quality`, and `run-review` return structured `messages[]`; bounded `http-forge://` resources expose collections, suites, runs, and the workspace agent guide.
+- **Agent contract** — shared additive result envelopes, precise output schemas, dispatcher-boundary redaction, a 64 KB output budget with `detail:summary` projection, tool profiles (`full`/`read-only`/`execution`/`diagnose`/`maintain`/`author`), mutation previews with hash-bound approval, and metadata-only audit logs.
+- **Diagnosis and repair** — deterministic failure classification/evidence, cross-request cascade groups, baseline inference and last-green comparison, run history with flaky classification, response-vs-OpenAPI validation, and an assertion-quality rubric.
+- **Proposal lifecycle and evaluation** — shared assertion-repair/structural-improvement proposal registry (list/preview/reject with explicit states), deterministic AI evaluation corpus/runner, opt-in live-model evaluation, local-first AI-loop metrics, and report-only drift maintenance workflows.
 - Enables AI agents to inspect, run, and update API testing resources programmatically.
 - Powers HTTP Forge CLI/extension AI workflows through shared runtime behavior.
 - Supports execution-only MCP mode for agents with workspace file access, reducing tool-list token overhead when `.http-forge/AGENTS.md` exists.

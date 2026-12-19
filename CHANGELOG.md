@@ -5,6 +5,25 @@ All notable changes to @http-forge/core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.3.0 - 2026-12-19
+
+### Added
+
+- **MCP agent contract:** shared additive result envelope (`withMcpResultEnvelope`) alongside the envelope-first helper, precise `outputSchema` values for diagnosis/run/compare tools, uniform `detail: "summary"` projection, a 64 KB dispatcher byte budget with explicit truncation metadata and a follow-up `detail:summary` action, and structured `outputSchema` validation helpers.
+- **Agent-native MCP tools and capabilities:** `get_run_baseline`, `list_run_history` (status/environment/baseline/flaky evidence), `list_proposals` / `get_proposal` / `reject_proposal`, and `validate_response_contract`; four guided prompts (`diagnose-and-repair`, `drift-maintenance`, `assertion-quality`, `run-review`); and bounded `http-forge://` resources (collections, suites, runs, agent guide) advertised by both servers.
+- **Safety and audit:** MCP result-boundary redaction for headers/query/bodies/environment variables/response excerpts; Copilot Chat inline-data untrusted markers and redaction; mutation previews (`dryRun`) with diff/target/validation and SHA-256 `previewHash`; metadata-only mutation audit log at `.http-forge/audit/mutations.jsonl`; audit provenance (`source`, optional actor/summary/runId), bounded retention and local readers; shared proposal registry for assertion-repair and structural-improvement proposals with explicit apply/reject states, diffs and hash checks.
+- **Diagnosis and evaluation:** cross-request cascade grouping from suite order/variable references; run-history baseline inference and flaky classification requiring at least three comparable runs; deterministic response-vs-OpenAPI validation; assertion-quality rubric; opt-in live-model evaluation harness; opt-in local count-only AI-loop metrics including distinct artifact-retention outcomes.
+- **Automation:** report-only drift maintenance workflow (`runMaintenanceWorkflow`) with conflict blocking and timeout-friendly action plan output; `mcp.toolProfile` profiles (`full`, `read-only`, `execution`, `diagnose`, `maintain`, `author`).
+
+### Changed
+
+- MCP tool descriptions for P0 tools now include examples and name-vs-ID guidance.
+- Production bundle budget raised from 920 KB to 980 KB for the agent-native backlog additions.
+
+### Fixed
+
+- Stale preview hashes, mismatched proposal hashes and ambiguous cascade producers are rejected or left ungrouped instead of silently applying/guessing; legacy tool fields are preserved under `data` when envelope keys collide.
+
 ## 1.2.3 - 2026-12-16
 
 ### Added

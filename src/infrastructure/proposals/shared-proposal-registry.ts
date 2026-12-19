@@ -20,6 +20,8 @@ export interface SharedProposalInput {
   artifact: unknown;
   validation?: { valid: boolean; errors?: string[] };
   evidence?: string[];
+  /** Optional human-readable diff lines shown in proposal listings. */
+  diff?: string[];
   proposalHash?: string;
 }
 
@@ -47,6 +49,7 @@ function hashProposal(input: SharedProposalInput): string {
     target: input.target,
     artifact: input.artifact,
     preview: input.preview,
+    diff: input.diff ?? [],
   }), 'utf8').digest('hex');
 }
 

@@ -53,3 +53,36 @@ describe('B-03 MCP output budget and detail controls', () => {
     expect(applyMcpDetailProjection(result, undefined)).toBe(result);
   });
 });
+
+describe('B-03 truncated-result follow-up route', () => {
+  it('adds a detail:summary next action through the shared dispatcher when budget truncates', async () => {
+    const { dispatchGenericTool } = await import('../runtime/mcp-dispatcher');
+    const { GENERIC_TOOL_NAMES } = await import('../runtime/mcp-tool-names');
+    const { McpRunStore } = await import('../runtime/mcp-run-store');
+    const collection = {
+      id: 'c1', name: 'Demo', items: [{ type: 'request', id: 'r1', name: 'Big', method: 'GET', url: 'https://example.test' }],
+    } as never;
+    const result = await dispatchGenericTool(
+      GENERIC_TOOL_NAMES.runRequest,
+      { collection: 'Demo', request: 'Big' },
+      {
+        collection: { getAllCollections: () => [collection] } as never,
+        testSuite: {} as never,
+        environmentConfig: {} as never,
+        resultStorage: {} as never,
+      } as never,
+      new McpRunStore(),
+      {
+        runRequest: async () => ({ request: 'Big', status: 200, extra: 'x'.repeat(80 * 1024) }),
+        runFolder: async () => ({}),
+        runCollection: async () => ({}),
+        runSuite: async () => ({}),
+      },
+    ) as Record<string, unknown>;
+    expect(result.truncated).toBe(true);
+    expect(result.nextActions).toEqual([expect.objectContaining({
+      tool: GENERIC_TOOL_NAMES.runRequest,
+      args: expect.objectContaining({ collection: 'Demo', request: 'Big', detail: 'summary' }),
+    })]);
+  });
+});

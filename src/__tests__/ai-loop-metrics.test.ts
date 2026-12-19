@@ -32,3 +32,19 @@ describe('E-04 opt-in AI loop product metrics', () => {
     expect(aiLoopMetricsEnabled()).toBe(process.env.HTTP_FORGE_AI_METRICS === '1');
   });
 });
+
+describe('E-04 artifact retention outcomes', () => {
+  it('distinguishes retained, edited and rejected/removed outcomes', async () => {
+    const { recordArtifactRetention } = await import('../infrastructure/metrics/ai-loop-metrics');
+    workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'http-forge-metrics-'));
+    await recordArtifactRetention(workspace, 'retained', { enabled: true });
+    await recordArtifactRetention(workspace, 'edited', { enabled: true });
+    await recordArtifactRetention(workspace, 'rejected_removed', { enabled: true });
+    const metrics = await readAiLoopMetrics(workspace);
+    expect(metrics.events).toMatchObject({
+      artifact_retained: 1,
+      artifact_edited: 1,
+      artifact_rejected_removed: 1,
+    });
+  });
+});

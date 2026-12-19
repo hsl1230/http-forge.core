@@ -1609,9 +1609,9 @@ servers advertise `resources` and implement `resources/list` / `resources/read`.
 - `list_proposals`, `get_proposal` and `reject_proposal` expose the shared
   in-memory proposal registry. Assertion-repair proposals (from `heal_assertions`)
   and structural-improvement proposals (from `suggest_structural_improvements`)
-  can be listed and previewed; `apply_structural_improvements` accepts optional
-  `proposalId`/`proposalHash` and rejects a mismatched hash. Rejections and
-  applies update explicit state and metadata audit events.
+  can be listed and previewed with diff metadata; `apply_structural_improvements`
+  accepts optional `proposalId`/`proposalHash` and rejects a mismatched hash.
+  Rejections and applies update explicit state and metadata audit events.
 
 ### `diagnose_run`
 

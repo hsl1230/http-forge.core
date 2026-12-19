@@ -13,6 +13,7 @@ export const AI_LOOP_METRIC_EVENTS = [
   'eligible_case', 'proposal_generated', 'proposal_previewed',
   'proposal_applied', 'proposal_rejected', 'verification_verified',
   'verification_failed', 'verification_inconclusive', 'task_completed',
+  'artifact_retained', 'artifact_edited', 'artifact_rejected_removed',
 ] as const;
 
 export type AiLoopMetricEvent = typeof AI_LOOP_METRIC_EVENTS[number];
@@ -54,6 +55,17 @@ export async function recordAiLoopMetric(
   current.updatedAt = new Date().toISOString();
   await fs.mkdir(path.dirname(file), { recursive: true });
   await fs.writeFile(file, JSON.stringify(current, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+}
+
+/** Record an artifact-retention outcome separately from rejection/removal. */
+export async function recordArtifactRetention(
+  workspaceFolder: string | undefined,
+  outcome: 'retained' | 'edited' | 'rejected_removed',
+  options: { enabled?: boolean } = {},
+): Promise<void> {
+  const event: AiLoopMetricEvent = outcome === 'retained' ? 'artifact_retained'
+    : outcome === 'edited' ? 'artifact_edited' : 'artifact_rejected_removed';
+  await recordAiLoopMetric(workspaceFolder, event, options);
 }
 
 export function formatAiLoopMetrics(metrics: AiLoopMetrics): string {

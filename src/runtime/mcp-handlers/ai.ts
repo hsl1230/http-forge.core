@@ -20,6 +20,7 @@ import { recordAiLoopMetric } from '../../infrastructure/metrics/ai-loop-metrics
 import { AssertionProposalValidator } from '../../infrastructure/ai/proposals/validators';
 import { generateAssertionsFromResponse } from '../../infrastructure/analysis/response-assertions';
 import { applyEnvSuggestionsToItems, detectEnvSuggestions } from '../../infrastructure/analysis/env-suggester';
+import { diffLines } from '../../infrastructure/api-discovery/drift-engine';
 import { suggestStructuralImprovements, applyStructuralSuggestions } from '../../infrastructure/analysis/collection-enhancer';
 import { OpenApiImporter } from '../../infrastructure/openapi/openapi-importer';
 import { OpenApiExporter } from '../../infrastructure/openapi/openapi-exporter';
@@ -1467,6 +1468,7 @@ export const aiHandlers: McpToolHandler[] = [
               artifact: { script: proposedScript, evidence: candidate.evidence },
               validation: { valid: candidate.valid, errors: candidate.fatal },
               evidence: candidate.evidence,
+              diff: diffLines(currentScript, proposedScript ?? '').map((h) => `${h.type === 'added' ? '+' : h.type === 'removed' ? '-' : ' '}${h.text}`),
               proposalHash: storedProposal.proposalHash,
             });
             await recordAiLoopMetric(services.workspaceFolder, 'proposal_generated');
@@ -1575,16 +1577,24 @@ export const aiHandlers: McpToolHandler[] = [
     handle({ args, services, collections }) {
       const col = resolveCollectionByLabel(args.collection, collections);
       const suggestions = suggestStructuralImprovements(col);
-      const proposal = suggestions.length > 0
-        ? services.proposalRegistry?.register({
-            kind: 'structural_improvement',
-            target: { collectionId: col.id, collection: col.name },
-            preview: `Structural improvements for "${col.name}" (${suggestions.length} suggestion(s)).`,
-            artifact: suggestions,
-            validation: { valid: true },
-            evidence: [`collection:${col.id}`],
-          })
-        : undefined;
+      let proposal: ReturnType<NonNullable<typeof services.proposalRegistry>['register']> | undefined;
+      if (suggestions.length > 0) {
+        const dry = cloneCollection(col);
+        applyStructuralSuggestions(dry, suggestions);
+        const diff = diffLines(
+          JSON.stringify(col.items, null, 2),
+          JSON.stringify(dry.items, null, 2),
+        ).map((h) => `${h.type === 'added' ? '+' : h.type === 'removed' ? '-' : ' '}${h.text}`);
+        proposal = services.proposalRegistry?.register({
+          kind: 'structural_improvement',
+          target: { collectionId: col.id, collection: col.name },
+          preview: `Structural improvements for "${col.name}" (${suggestions.length} suggestion(s)).`,
+          artifact: suggestions,
+          validation: { valid: true },
+          evidence: [`collection:${col.id}`],
+          diff,
+        });
+      }
       return {
         collection: col.name,
         suggestions,

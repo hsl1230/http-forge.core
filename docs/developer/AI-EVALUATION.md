@@ -102,3 +102,6 @@ CI (CI uses the deterministic runner) and never records secrets.
 `.http-forge/metrics/ai-loop.json` only when `HTTP_FORGE_AI_METRICS=1`. No request
 content, headers, URLs or secrets are stored; there is no upload path. Recording
 is disabled by default and assertion-repair behavior is unchanged when disabled.
+Artifact-retention outcomes are recorded separately as `artifact_retained`,
+`artifact_edited`, or `artifact_rejected_removed` so intentional edits are not
+conflated with rejection/removal.
