@@ -10,6 +10,8 @@ import type { Collection } from '../../types/collection';
 import type { McpRunStore } from '../mcp-run-store';
 import type { GenericToolName } from '../mcp-tool-schemas';
 
+export type McpAuditSource = 'extension' | 'cli' | 'mcp';
+
 export type AssertionRepairAuditEvent = {
   type: 'proposal_created' | 'apply_authorized' | 'apply_rejected' | 'apply_completed';
   proposalId: string;
@@ -18,6 +20,9 @@ export type AssertionRepairAuditEvent = {
   requestId: string;
   sourceRunId?: string;
   verificationStatus?: 'verified' | 'unresolved' | 'inconclusive';
+  source?: McpAuditSource;
+  actor?: string;
+  summary?: string;
 };
 
 /** Append-only metadata sink for assertion repair lifecycle events. */
@@ -41,6 +46,10 @@ export type McpMutationAuditEvent = {
   expectedPreviewHash?: string;
   boundToPreview?: boolean;
   reason?: 'stale-preview';
+  source?: McpAuditSource;
+  actor?: string;
+  summary?: string;
+  runId?: string;
 };
 
 /** Append-only metadata sink for generic mutation preview/apply decisions. */
@@ -80,6 +89,8 @@ export interface McpDispatchServices {
   assertionRepairAuditLog?: IAssertionRepairAuditLog;
   /** Optional persistent audit sink for preview-bound applies / stale preview rejections. */
   mcpMutationAuditLog?: IMcpMutationAuditLog;
+  /** Which host is calling the shared dispatcher; recorded in audit events. */
+  auditSource?: McpAuditSource;
 }
 
 /**

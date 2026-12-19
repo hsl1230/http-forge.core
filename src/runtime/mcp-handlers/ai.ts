@@ -15,6 +15,8 @@ import {
 import { diagnoseRequest, formatDiagnostics } from '../../infrastructure/analysis/request-diagnostics';
 import { extractJsonFromLlm, withAiRetry } from '../../infrastructure/ai/ai-utils';
 import { proposeAssertionRepair } from '../../infrastructure/ai/assertion-repair';
+import { assessAssertionScript, assertionQualityWarnings } from '../../infrastructure/ai/assertion-quality';
+import { recordAiLoopMetric } from '../../infrastructure/metrics/ai-loop-metrics';
 import { AssertionProposalValidator } from '../../infrastructure/ai/proposals/validators';
 import { generateAssertionsFromResponse } from '../../infrastructure/analysis/response-assertions';
 import { applyEnvSuggestionsToItems, detectEnvSuggestions } from '../../infrastructure/analysis/env-suggester';
@@ -24,6 +26,7 @@ import { OpenApiExporter } from '../../infrastructure/openapi/openapi-exporter';
 import { SchemaInferenceService } from '../../infrastructure/openapi/schema-inference-service';
 import { ApiArchitectService } from '../../infrastructure/architect/api-architect-service';
 import { createEnvAiProvider } from '../../infrastructure/ai/http-providers';
+import { validateResponseAgainstSpec } from '../../infrastructure/contract/response-contract';
 import { UNTRUSTED_DATA_POLICY, untrustedEvidenceBlock } from '../../infrastructure/ai/prompt-boundary';
 import { redactBody, redactHeaders, redactSensitiveText, redactUrl } from '../../infrastructure/security/sensitive-data-redactor';
 import type { CollectionRequestItem } from '../../types/collection';
@@ -412,11 +415,15 @@ export const aiHandlers: McpToolHandler[] = [
           workspaceKnowledgeSource(services.workspaceFolder).snapshot().body
         );
         if (aiSuggestions.length > 0) {
+          const observedStatus = typeof latestResult?.status === 'number' ? latestResult.status : undefined;
           return {
             collection: col.name,
             request: foundReq.name,
             source: 'ai',
-            suggestions: aiSuggestions.slice(0, maxSuggestions),
+            suggestions: aiSuggestions.slice(0, maxSuggestions).map((s) => ({
+              ...s,
+              quality: assessAssertionScript(s.snippet, { observedStatus }),
+            })),
             hint: 'Paste the snippets into the request\'s post-response script using set_request_script.',
           };
         }
@@ -424,11 +431,15 @@ export const aiHandlers: McpToolHandler[] = [
 
       const suggestions = buildHeuristicAssertions(req, latestResult, maxSuggestions);
 
+      const observedStatus = typeof latestResult?.status === 'number' ? latestResult.status : undefined;
       return {
         collection: col.name,
         request: foundReq.name,
         source: 'heuristic',
-        suggestions: suggestions.slice(0, maxSuggestions),
+        suggestions: suggestions.slice(0, maxSuggestions).map((s) => ({
+          ...s,
+          quality: assessAssertionScript(s.snippet, { observedStatus }),
+        })),
         hint: 'Paste the snippets into the request\'s post-response script using set_request_script.',
       };
     },
@@ -1098,6 +1109,38 @@ export const aiHandlers: McpToolHandler[] = [
   },
 
   {
+    toolNames: [GENERIC_TOOL_NAMES.validateResponseContract],
+    async handle({ args, services }) {
+      const specPathArg = typeof args.specPath === 'string' ? args.specPath.trim() : '';
+      if (!specPathArg) throw badRequest('"specPath" is required');
+      if (typeof args.method !== 'string' || !args.method.trim()) throw badRequest('"method" is required');
+      if (typeof args.path !== 'string' || !args.path.trim()) throw badRequest('"path" is required');
+      if (args.responseBody === undefined) throw badRequest('"responseBody" is required');
+      const resolved = resolveSpecPath(specPathArg, services.workspaceFolder);
+      let spec: Record<string, unknown>;
+      try {
+        spec = await loadSpec(resolved);
+      } catch (e: unknown) {
+        throw new Error(`Could not load spec at \"${resolved}\": ${e instanceof Error ? e.message : String(e)}`);
+      }
+      const result = validateResponseAgainstSpec(spec, {
+        method: args.method.trim(),
+        path: args.path.trim(),
+        responseBody: args.responseBody,
+        statusCode: typeof args.statusCode === 'number' ? args.statusCode : undefined,
+      });
+      return {
+        valid: result.valid,
+        schemaPath: result.schemaPath,
+        errors: result.errors,
+        truncated: result.truncated,
+        totalErrors: result.totalErrors,
+        hint: result.valid ? 'Response matches the OpenAPI response schema.' : 'Fix the response or schema; errors are bounded to 50 entries.',
+      };
+    },
+  },
+
+  {
     toolNames: [GENERIC_TOOL_NAMES.validateAgainstSpec],
     async handle({ args, services, collections }) {
       const col = resolveCollectionByLabel(args.collection, collections);
@@ -1412,15 +1455,20 @@ export const aiHandlers: McpToolHandler[] = [
               collectionId: col.id,
               requestId: req.id,
               ...(runIdArg ? { sourceRunId: runIdArg } : {}),
+              source: services.auditSource ?? 'mcp',
             });
           }
+          if (storedProposal) await recordAiLoopMetric(services.workspaceFolder, 'proposal_generated');
+          const quality = assessAssertionScript(proposedScript ?? candidate.script, { observedStatus: responseStatus });
+          const qualityWarnings = assertionQualityWarnings(proposedScript ?? candidate.script, { observedStatus: responseStatus });
           repairDraft = {
             preview: candidate.preview,
             confidence: candidate.confidence,
             evidence: candidate.evidence,
             valid: candidate.valid,
             fatal: candidate.fatal,
-            warnings: candidate.warnings,
+            warnings: [...candidate.warnings, ...qualityWarnings],
+            quality,
             script: proposedScript,
             ...(storedProposal?.beforeEvidence ? { beforeEvidence: storedProposal.beforeEvidence } : {}),
             ...(storedProposal ? {

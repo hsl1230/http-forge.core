@@ -4,6 +4,7 @@ import { AssertionProposalValidator } from '../../infrastructure/ai/proposals/va
 import type { AssertionRepairVerification } from '../mcp-run-store';
 import { GENERIC_TOOL_NAMES } from '../mcp-tool-names';
 import { createMcpResultEnvelope } from '../mcp-result-envelope';
+import { recordAiLoopMetric } from '../../infrastructure/metrics/ai-loop-metrics';
 import { badRequest, resolveCollectionByLabel, resolveRequestByLabel } from './helpers';
 import type { McpToolHandler } from './types';
 
@@ -57,8 +58,10 @@ export const assertionRepairHandlers: McpToolHandler[] = [{
       await services.assertionRepairAuditLog?.append({
         type: 'apply_rejected', proposalId, proposalHash,
         collectionId: collection.id, requestId: request.id,
+        source: services.auditSource ?? 'mcp',
         ...(proposal.runId ? { sourceRunId: proposal.runId } : {}),
       });
+      await recordAiLoopMetric(services.workspaceFolder, 'proposal_rejected');
       throw badRequest('Assertion repair was not approved in the host prompt');
     }
     if (!runStore.claimAssertionRepairProposal(proposalId)) {
@@ -69,6 +72,7 @@ export const assertionRepairHandlers: McpToolHandler[] = [{
       await services.assertionRepairAuditLog?.append({
         type: 'apply_authorized', proposalId, proposalHash,
         collectionId: collection.id, requestId: request.id,
+        source: services.auditSource ?? 'mcp',
         ...(proposal.runId ? { sourceRunId: proposal.runId } : {}),
       });
     } catch (error) {
@@ -154,9 +158,15 @@ export const assertionRepairHandlers: McpToolHandler[] = [{
     await services.assertionRepairAuditLog?.append({
       type: 'apply_completed', proposalId, proposalHash,
       collectionId: collection.id, requestId: request.id,
+      source: services.auditSource ?? 'mcp',
       ...(proposal.runId ? { sourceRunId: proposal.runId } : {}),
       verificationStatus: verification.status,
     });
+    await recordAiLoopMetric(services.workspaceFolder, 'proposal_applied');
+    await recordAiLoopMetric(services.workspaceFolder,
+      verification.status === 'verified' ? 'verification_verified'
+        : verification.status === 'unresolved' ? 'verification_failed'
+          : 'verification_inconclusive');
 
     return createMcpResultEnvelope({
       summary: `Assertion repair applied; verification is ${verification.status}.`,

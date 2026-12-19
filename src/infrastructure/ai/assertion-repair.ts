@@ -12,6 +12,7 @@ import { AiProposalService } from './proposals/proposal-service';
 import type { AiArtifactProposal, AiAssertionRunResult } from './proposals/types';
 import type { IAiProvider } from './ai-provider';
 import { extractJsonFromLlm, withAiRetry } from './ai-utils';
+import { assertionQualityWarnings } from './assertion-quality';
 import { untrustedEvidenceBlock } from './prompt-boundary';
 
 export interface AssertionRepairRequest {
@@ -168,6 +169,7 @@ export async function proposeAssertionRepair(
         ...(acceptsObservedErrorStatus(parsed.script, input.response?.status)
           ? [`AI proposal accepts HTTP ${input.response?.status}, the observed error response. Confirm the intended API contract before applying; matching a failure response can mask a product bug.`]
           : []),
+        ...assertionQualityWarnings(parsed.script, { observedStatus: input.response?.status }),
       ],
     },
   );

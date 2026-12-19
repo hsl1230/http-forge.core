@@ -319,12 +319,14 @@ export class ConfigService implements IConfigService {
     getMcpConfig(): McpConfig {
         const cfg = this.config.mcp ?? DEFAULT_CONFIG.mcp!;
         const VALID_MODES = ['flat', 'drilldown', 'auto', 'execution-only'] as const;
+        const VALID_PROFILES = ['full', 'read-only', 'execution', 'diagnose', 'maintain', 'author'] as const;
         return {
             ...cfg,
             // port: valid TCP port range
             port: Math.min(65535, Math.max(1, Math.floor(cfg.port ?? 3100))),
             // toolMode: reject anything that isn't a known mode
             toolMode: VALID_MODES.includes(cfg.toolMode as any) ? cfg.toolMode : 'auto',
+            toolProfile: VALID_PROFILES.includes(cfg.toolProfile as any) ? cfg.toolProfile : 'full',
             // drilldownThreshold: min 10, max 500
             drilldownThreshold: Math.min(500, Math.max(10, cfg.drilldownThreshold ?? 100)),
             // toolPageSize: min 10, max 1000 (0 = no pagination, kept as-is)

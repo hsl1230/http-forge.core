@@ -12,8 +12,9 @@ import * as path from 'path';
 import type { McpConfig } from '../infrastructure/config';
 import type { TestSuite } from '../infrastructure/test-suite/interfaces';
 import type { Collection } from '../types/collection';
-import { hasStructuredMcpOutputSchema, MCP_OBJECT_OUTPUT_SCHEMA } from './mcp-protocol-compat';
+import { getMcpToolOutputSchema, hasStructuredMcpOutputSchema } from './mcp-protocol-compat';
 import { enumerateFolders, flattenRequests } from './mcp-collection-utils';
+import { applyToolProfile } from './mcp-tool-profiles';
 import {
   buildCollectionToolDescription,
   buildCollectionToolName,
@@ -146,17 +147,17 @@ export function buildMcpToolList(
       collections.map((c) => c.name),
       suites.map((s) => s.name)
     );
-    return dedupeToolsByName(
+    return applyToolProfile(dedupeToolsByName(
       all
         .filter((t) => !DISCOVERY_AND_MANAGEMENT_TOOL_SUFFIXES.some((s) => t.name.endsWith(s)))
         .map((t) => ({
           name: t.name,
           description: t.description,
           inputSchema: t.inputSchema,
-          ...(hasStructuredMcpOutputSchema(t.name) && { outputSchema: MCP_OBJECT_OUTPUT_SCHEMA }),
+          ...(hasStructuredMcpOutputSchema(t.name) && { outputSchema: getMcpToolOutputSchema(t.name) }),
           ...(t.annotations && { annotations: t.annotations }),
         }))
-    );
+    ), config.toolProfile);
   }
 
   // Count request tools that flat mode would emit
@@ -187,7 +188,7 @@ export function buildMcpToolList(
   }
 
   if (useDrilldown) {
-    return dedupeToolsByName(
+    return applyToolProfile(dedupeToolsByName(
       buildGenericTools(
         prefix,
         collections.map((c) => c.name),
@@ -196,10 +197,10 @@ export function buildMcpToolList(
         name: t.name,
         description: t.description,
         inputSchema: t.inputSchema,
-        ...(hasStructuredMcpOutputSchema(t.name) && { outputSchema: MCP_OBJECT_OUTPUT_SCHEMA }),
+        ...(hasStructuredMcpOutputSchema(t.name) && { outputSchema: getMcpToolOutputSchema(t.name) }),
         ...(t.annotations && { annotations: t.annotations }),
       }))
-    );
+    ), config.toolProfile);
   }
 
   // Flat mode: one tool per request / folder / collection / suite
@@ -244,5 +245,5 @@ export function buildMcpToolList(
     });
   }
 
-  return dedupeToolsByName(tools);
+  return applyToolProfile(dedupeToolsByName(tools), config.toolProfile);
 }

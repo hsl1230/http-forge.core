@@ -107,6 +107,7 @@ export async function assertPreviewFresh(
     previewHash: provided,
     expectedPreviewHash: expectedHash,
     reason: 'stale-preview',
+    source: services.auditSource ?? 'mcp',
   });
   throw new McpToolError(
     'NEEDS_APPROVAL',
@@ -126,5 +127,6 @@ export async function recordAppliedMutation(
     ...audit,
     previewHash,
     boundToPreview,
+    source: services.auditSource ?? 'mcp',
   });
 }

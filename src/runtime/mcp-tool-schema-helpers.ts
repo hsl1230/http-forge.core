@@ -58,3 +58,39 @@ export const GENERIC_MUTATION_PREVIEW_TOOLS = [
   'create_environment', 'delete_environment', 'set_environment_variable',
   'unset_environment_variable', 'set_global_variable',
 ] as const;
+
+
+const DETAIL_PROP = {
+  type: 'string',
+  enum: ['summary', 'full'],
+  description:
+    'Optional result detail projection. "summary" omits heavy bodies/headers/result lists and marks the result truncated; default is the existing shape.',
+};
+
+/** Tools whose result supports the uniform `detail` projection. */
+export const DETAIL_TOOL_SUFFIXES = [
+  'list_requests', 'get_request', 'get_failed_requests', 'get_request_result',
+  'run_request', 'run_folder', 'run_collection', 'run_suite',
+  'diagnose_run', 'compare_runs', 'get_run_summary', 'get_run_status',
+] as const;
+
+/** Add the uniform `detail` input to read/run/result tools that do not already declare it. */
+export function withDetailSchema<T extends { name: string; inputSchema: Record<string, unknown>; description?: string }>(
+  tools: T[],
+  detailNames: readonly string[] = DETAIL_TOOL_SUFFIXES,
+): T[] {
+  const names = new Set(detailNames);
+  return tools.map((tool) => {
+    const matched = [...names].some((suffix) => tool.name === suffix || tool.name.endsWith(`_${suffix}`));
+    if (!matched) return tool;
+    const inputSchema = tool.inputSchema as { properties?: Record<string, unknown> };
+    if (!inputSchema.properties || 'detail' in inputSchema.properties) return tool;
+    return {
+      ...tool,
+      inputSchema: {
+        ...inputSchema,
+        properties: { ...inputSchema.properties, detail: DETAIL_PROP },
+      },
+    };
+  });
+}

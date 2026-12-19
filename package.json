@@ -25,7 +25,8 @@
     "test:ai-eval": "vitest run src/__tests__/ai-eval",
     "test:coverage": "vitest --coverage",
     "lint": "eslint src",
-    "clean": "rimraf dist"
+    "clean": "rimraf dist",
+    "smoke:agent": "node scripts/agent-smoke.mjs"
   },
   "keywords": [
     "http-forge",

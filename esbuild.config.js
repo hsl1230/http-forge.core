@@ -103,7 +103,9 @@ const external = [
 // Raised to 912 KB (2026-12) for persisted run comparison and structured MCP errors.
 // Raised to 920 KB (2026-12) for shared prompt-boundary redaction and deterministic assertion-repair fallback.
 // Raised to 930 KB (2026-12) for MCP mutation previews/audit and the shared additive result envelope.
-const SIZE_BUDGET_BYTES = 930 * 1024;
+// Raised to 970 KB (2026-12) for the remaining agent-native backlog: boundary redaction/budgets,
+// output schemas/profiles/resources/prompts, run history/baselines, contract validation and evaluation.
+const SIZE_BUDGET_BYTES = 970 * 1024;
 
 async function build() {
   const commonConfig = {

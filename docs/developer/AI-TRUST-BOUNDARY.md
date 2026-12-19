@@ -66,10 +66,10 @@ sensitive URL query/form fields, sensitive JSON field values, plain
   (`ai-variables-handler.ts`), and script completion
   (`infrastructure/ai-script-completion.ts`).
 - **Extension Copilot Chat queries**: `AiOperations.buildCopilotQuery` appends
-  the evidence-boundary policy. Copilot Chat prompts are user-reviewable before
-  sending; attached workspace files are direct user-selected context and are not
-  automatically redacted by HTTP Forge. Treat that as an explicit user-reviewed
-  path, not a model-controlled one.
+  the evidence-boundary policy and redacts sensitive text. `AiCopilotHandler`
+  wraps inline request/response/chat/history data in `UNTRUSTED_COPILOT_*`
+  markers before opening Copilot Chat; attached workspace files are direct
+  user-selected context and remain user-reviewable.
 
 ## Explicit exceptions and known gaps
 
@@ -79,9 +79,9 @@ sensitive URL query/form fields, sensitive JSON field values, plain
   intentionally not value-redacted. This feature is documented here as a
   consent-gated exception; consider a clearer UI warning/consent step before
   broadening its use.
-- **Copilot Chat inline data and attached files** are not yet fully wrapped in
-  `UNTRUSTED_*` markers at every callsite; the global policy line is present.
-  They remain a tracked C-02 gap.
+- **Copilot Chat attached files** are direct user-selected files; inline data is
+  wrapped and redacted, but attached file contents are reviewed by the user rather
+  than automatically proxied through HTTP Forge.
 - Redaction is pattern-based plus tracked-secret-value replacement. Unknown
   secret values embedded in arbitrary free text can still pass through if they do
   not match a pattern and are not tracked; never claim complete PII/secrets
@@ -98,6 +98,21 @@ sensitive URL query/form fields, sensitive JSON field values, plain
   approval/host-callback/hash gates across apply/reject/verify paths.
 - `http-forge/src/__tests__/ai-prompt-boundary.test.ts` — extension analysis,
   variable-extraction, explicit-scan and script-completion prompt boundaries.
+- `http-forge/src/__tests__/copilot-prompt-boundary.test.ts` — Copilot Chat inline
+  data markers/redaction regression coverage.
+- `http-forge.core/src/__tests__/mcp-result-redaction.test.ts` — MCP result-boundary
+  redaction for headers, query, bodies, environment variables and response excerpts.
+- `http-forge.core/src/__tests__/mcp-audit-provenance.test.ts` — audit provenance,
+  retention and metadata-only persistence.
+
+## MCP result boundary (C-01)
+
+`runtime/mcp-dispatcher.ts` calls `redactMcpResult` after every generic handler and
+before detail/budget projection. The projection is a fresh copy; execution state,
+response capture and persisted results keep real values. Placeholders are the
+redactor's `***` marker and are intentionally non-reversible — evidence records
+refer to stable evidence IDs/paths instead of secret values. Audit logs explicitly
+pick metadata fields and never accept bodies/scripts/values.
 
 ## Adding a prompt
 

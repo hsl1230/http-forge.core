@@ -1556,6 +1556,48 @@ create/update/remove/move/reorder/duplicate/delete, environment
 create/delete/variable set/unset/global set, `apply_env_vars`,
 `apply_request_enhancements`, and `apply_structural_improvements`.
 
+### Output budgets, detail, schemas and profiles (B-02/B-03/B-07)
+
+- Every generic MCP result passes through the shared dispatcher boundary:
+  C-01 redaction, optional `detail: "summary"` projection (heavy bodies/headers/
+  result lists become compact omitted markers with `truncated: true`), then the
+  byte budget (`MCP_DEFAULT_MAX_OUTPUT_BYTES`, 64 KiB). Oversized results are
+  copied, explicitly marked `truncated` with a warning, and never silently clipped.
+- Precise `outputSchema` values now exist for `diagnose_run`, `compare_runs`,
+  `run_request`, `run_folder`, `run_collection`, `run_suite`, `get_run_status`,
+  `get_run_summary` and `get_failed_requests`; the generic object schema remains
+  the fallback. `getMcpOutputSchema`/`validateMcpOutput` live in
+  `runtime/mcp-output-schemas.ts`.
+- `mcp.toolProfile` selects `full` (default), `read-only` (annotation-derived;
+  never exposes writers), `execution`, `diagnose`, `maintain` or `author`.
+  Existing `toolMode` behavior is unchanged.
+- Read/run/result tools accept optional `detail: "summary" | "full"`; existing
+  `include` behavior is preserved.
+
+### Prompts and resources (B-08)
+
+New guided prompts: `diagnose-and-repair`, `drift-maintenance`,
+`assertion-quality`, `run-review`. Resources use the stable `http-forge://`
+scheme: `collections/<id>`, `suites/<id>`, `runs/latest`, `runs/<id>` and
+`docs/agent-guide`. Resource payloads are redacted and byte-bounded; both MCP
+servers advertise `resources` and implement `resources/list` / `resources/read`.
+
+### Baselines, history and contract validation (D-02/D-03/D-04)
+
+- `get_run_baseline({ suite, runId?, baselineRunId? })` resolves an explicit
+  baseline or infers the latest compatible green run (same environment/target/
+  iterations/stopOnError/delay). `compare_runs` uses the inferred baseline when
+  omitted and reports `missing`/`incomparable` reasons; `diagnose_run` accepts an
+  optional `baselineRunId` and includes baseline metadata.
+- `list_run_history({ suite, limit?, offset? })` returns recent runs with status,
+  environment, baseline eligibility, `lastGreenRunId` and flaky evidence.
+  Flakiness requires at least three comparable runs with alternating outcomes;
+  two-run changes or configuration changes are not labeled flaky.
+- `validate_response_contract({ specPath, method, path, responseBody, statusCode? })`
+  validates a response against an OpenAPI success schema using the existing
+  JSON-schema validator. Errors include schema paths and are bounded to 50.
+  CLI: `http-forge validate-response --spec ... --method ... --path ... --body/--body-file ...`.
+
 ### `diagnose_run`
 
 Call `diagnose_run({ runId })` after an async run completes to get a deterministic

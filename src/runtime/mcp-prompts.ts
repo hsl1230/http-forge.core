@@ -82,6 +82,42 @@ export const MCP_PROMPTS: McpPromptDef[] = [
       { name: 'collection', description: 'Collection name or id', required: true },
     ],
   },
+  {
+    name: 'diagnose-and-repair',
+    description:
+      'Diagnose a failed run, propose a repair preview, and explain the approval-gated apply path.',
+    arguments: [
+      { name: 'runId', description: 'Run ID returned by run_suite, run_collection, or run_folder', required: true },
+      { name: 'request', description: 'Optional request filter', required: false },
+      { name: 'environment', description: 'Optional environment for safe verification', required: false },
+    ],
+  },
+  {
+    name: 'drift-maintenance',
+    description:
+      'Plan a drift check, inspect affected suites, and produce a reviewable update proposal without auto-applying.',
+    arguments: [
+      { name: 'projectPath', description: 'Backend project root (optional)', required: false },
+    ],
+  },
+  {
+    name: 'assertion-quality',
+    description:
+      'Review assertion suggestions against a quality rubric and flag weak/tautological tests.',
+    arguments: [
+      { name: 'collection', description: 'Collection name or id', required: true },
+      { name: 'request', description: 'Request name or id', required: true },
+      { name: 'runId', description: 'Optional run ID for observed response evidence', required: false },
+    ],
+  },
+  {
+    name: 'run-review',
+    description:
+      'Review a completed run for failures, coverage gaps, and concrete follow-up actions.',
+    arguments: [
+      { name: 'runId', description: 'Run ID returned by run_suite, run_collection, or run_folder', required: true },
+    ],
+  },
 ];
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
@@ -440,6 +476,69 @@ export async function buildReviewSuitePrompt(input: {
   );
 }
 
+
+function buildDiagnoseAndRepairPrompt(
+  args: Record<string, string>,
+  runStore: McpRunStore,
+  workspaceFolder?: string
+): PromptResult {
+  const base = buildAnalyzeTestFailurePrompt(args, runStore, workspaceFolder);
+  const environmentLine = args.environment ? `Use explicit environment "${args.environment}" for safe verification only.` : 'Do not request verification unless the user supplies an explicit environment.';
+  const text = `${base.messages[0].content.text}\n\n## Repair workflow\n` +
+    `1. Call diagnose_run for deterministic clusters/evidence before proposing a fix.\n` +
+    `2. Use heal_assertions with draft:true; show the exact diff and evidence to the user.\n` +
+    `3. Wait for explicit user approval, then call apply_assertion_repair with the exact proposalId, proposalHash, approved:true. ` +
+    `Never invent or reuse an ID/hash after the proposal or script changes.\n` +
+    `4. ${environmentLine} Report skipped verification as inconclusive.\n` +
+    `5. Never auto-apply a mutation; approval is a host-owned gate.`;
+  return { description: base.description, messages: [{ role: 'user', content: { type: 'text', text } }] };
+}
+
+function buildDriftMaintenancePrompt(args: Record<string, string>): PromptResult {
+  const projectPath = args.projectPath ?? '(workspace default)';
+  const text =
+    `Plan a drift-maintenance pass for HTTP Forge without applying changes automatically.\n\n` +
+    `${UNTRUSTED_DATA_POLICY}\n\n` +
+    `${untrustedEvidenceBlock('PROJECT_PATH', redactSensitiveText(projectPath))}\n\n` +
+    `1. Call check_drift with the project path and stored fingerprint when available.\n` +
+    `2. Summarize affected suites/endpoints and conflict flags.\n` +
+    `3. Call propose_update with apply:false to build a reviewable proposal.\n` +
+    `4. Show the diff, list conflicts, and wait for explicit approval before any apply.\n` +
+    `5. Never auto-merge or overwrite hand-edited user regions.`;
+  return {
+    description: `Drift maintenance plan for ${projectPath}`,
+    messages: [{ role: 'user', content: { type: 'text', text } }],
+  };
+}
+
+async function buildAssertionQualityPrompt(
+  args: Record<string, string>,
+  collectionService: ICollectionService,
+  runStore: McpRunStore,
+  workspaceFolder?: string
+): Promise<PromptResult> {
+  const base = await buildSuggestAssertionsPrompt(args, collectionService, runStore, workspaceFolder);
+  const text = `${base.messages[0].content.text}\n\n## Quality rubric\n` +
+    `Evaluate every proposed assertion for: status, content-type, response shape, field values, ` +
+    `negative cases, and failure messages. Flag status-only, tautological, or observed-behavior-only ` +
+    `tests as warnings; distinguish "matches observed response" from "asserts intended contract". ` +
+    `Do not block simple legitimate tests by default — provide severity and a reason.`;
+  return { description: base.description, messages: [{ role: 'user', content: { type: 'text', text } }] };
+}
+
+function buildRunReviewPrompt(
+  args: Record<string, string>,
+  runStore: McpRunStore,
+  workspaceFolder?: string
+): PromptResult {
+  const base = buildAnalyzeTestFailurePrompt(args, runStore, workspaceFolder);
+  const text = `${base.messages[0].content.text}\n\n## Review task\n` +
+    `Summarize the run outcome, group failures by likely cause, identify coverage gaps, ` +
+    `and list concrete next actions using tool names. Use diagnose_run for deterministic ` +
+    `clusters; do not invent classifications when evidence is missing.`;
+  return { description: base.description, messages: [{ role: 'user', content: { type: 'text', text } }] };
+}
+
 // ── Public entry point ────────────────────────────────────────────────────────
 
 export async function buildPromptResult(
@@ -456,6 +555,14 @@ export async function buildPromptResult(
       return buildSuggestAssertionsPrompt(args, collectionService, runStore, workspaceFolder);
     case 'review-collection':
       return buildReviewCollectionPrompt(args, collectionService, workspaceFolder);
+    case 'diagnose-and-repair':
+      return buildDiagnoseAndRepairPrompt(args, runStore, workspaceFolder);
+    case 'drift-maintenance':
+      return buildDriftMaintenancePrompt(args);
+    case 'assertion-quality':
+      return buildAssertionQualityPrompt(args, collectionService, runStore, workspaceFolder);
+    case 'run-review':
+      return buildRunReviewPrompt(args, runStore, workspaceFolder);
     default:
       throw new Error(
         `Unknown prompt: "${name}". Available: ${MCP_PROMPTS.map((p) => p.name).join(', ')}`

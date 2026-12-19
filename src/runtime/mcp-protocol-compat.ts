@@ -1,6 +1,7 @@
 /** Protocol-version helpers for the hand-rolled HTTP MCP adapters. */
 
 import type { McpTool } from './mcp-tool-builder';
+import { getMcpOutputSchema } from './mcp-output-schemas';
 
 export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
   '2025-11-25',
@@ -40,6 +41,12 @@ export function supportsStructuredMcpOutput(protocolVersion: string | undefined)
 
 export function hasStructuredMcpOutputSchema(toolName: string): boolean {
   return STRUCTURED_OUTPUT_TOOL_SUFFIXES.some((suffix) => toolName.endsWith(suffix));
+}
+
+/** Precise output schema for a structured-output tool, falling back to the generic object schema. */
+export function getMcpToolOutputSchema(toolName: string): object | undefined {
+  if (!hasStructuredMcpOutputSchema(toolName)) return undefined;
+  return getMcpOutputSchema(toolName) ?? MCP_OBJECT_OUTPUT_SCHEMA;
 }
 
 export function filterMcpToolsForProtocol(tools: McpTool[], protocolVersion: string | undefined): McpTool[] {

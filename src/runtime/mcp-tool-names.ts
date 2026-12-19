@@ -23,6 +23,8 @@ export const GENERIC_TOOL_NAMES = {
   diagnoseRun: 'diagnose_run',
   compareRuns: 'compare_runs',
   cancelRun: 'cancel_run',
+  getRunBaseline: 'get_run_baseline',
+  listRunHistory: 'list_run_history',
   // Tier 4 — variable inspection
   setVariable: 'set_variable',
   // ── Collection management ──────────────────────────────────────────────
@@ -101,6 +103,7 @@ export const GENERIC_TOOL_NAMES = {
   generateRequestFromIntent: 'generate_request_from_intent',
   designApiFromIntent: 'design_api_from_intent',
   validateAgainstSpec: 'validate_against_spec',
+  validateResponseContract: 'validate_response_contract',
   generateScenarios: 'generate_scenarios',
   healAssertions: 'heal_assertions',
   applyAssertionRepair: 'apply_assertion_repair',

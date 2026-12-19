@@ -205,6 +205,34 @@ export function buildGenericTools(
       annotations: { readOnlyHint: true },
     },
     {
+      name: `${prefix}${GENERIC_TOOL_NAMES.getRunBaseline}`,
+      description: 'Resolve an explicit baseline run or infer the last compatible green run for a suite (D-02). Example: get_run_baseline({ suite: "Smoke", runId: "run-2" }).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          suite: enumProp('Name or id of the test suite.', suiteLabels),
+          runId: { type: 'string', description: 'Optional current run ID; the baseline is chosen before it.' },
+          baselineRunId: { type: 'string', description: 'Optional explicit baseline run ID.' },
+        },
+        required: ['suite'],
+      },
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: `${prefix}${GENERIC_TOOL_NAMES.listRunHistory}`,
+      description: 'List recent persisted runs for a suite with status, environment, baseline metadata, and flaky-request evidence (D-03). Example: list_run_history({ suite: "Smoke", limit: 20 }). Use a suite name from list_suites.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          suite: enumProp('Name or id of the test suite.', suiteLabels),
+          limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum runs to return (default 20).' },
+          offset: { type: 'integer', minimum: 0, description: 'Zero-based offset.' },
+        },
+        required: ['suite'],
+      },
+      annotations: { readOnlyHint: true },
+    },
+    {
       name: `${prefix}${GENERIC_TOOL_NAMES.getRequestResult}`,
       description:
         'Get the full result (status, body, assertions, console output) for one specific request from an async run. ' +
@@ -240,7 +268,7 @@ export function buildGenericTools(
     // ── Tier 2: execution ──────────────────────────────────────────────────
     {
       name: `${prefix}${GENERIC_TOOL_NAMES.runRequest}`,
-      description: 'Run a single saved request. Pick the collection, then the request name within it.',
+      description: 'Run a single saved request. Pick the collection, then the request name within it (or prefer requestId). Example: run_request({ collection: "Payments", requestId: "r1", waitMs: 5000 }).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -288,7 +316,7 @@ export function buildGenericTools(
     },
     {
       name: `${prefix}${GENERIC_TOOL_NAMES.runSuite}`,
-      description: 'Run a saved test suite.',
+      description: 'Run a saved test suite. Example: run_suite({ suite: "Smoke", waitMs: 5000 }); the suite name comes from list_suites, not a suite ID.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -577,7 +605,7 @@ export function buildGenericTools(
     },
     {
       name: `${prefix}${GENERIC_TOOL_NAMES.updateRequest}`,
-      description: 'Update fields on an existing request (partial update — omit fields to keep current values).',
+      description: 'Update fields on an existing request (partial update — omit fields to keep current values). Example: update_request({ collection: "Payments", request: "Get User", name: "Get User v2" }); use list_requests to get the exact request name or id.',
       inputSchema: {
         type: 'object',
         properties: {

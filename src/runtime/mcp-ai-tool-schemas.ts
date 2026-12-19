@@ -23,11 +23,12 @@ export function buildAiTools(
         'Classify failures from a completed async run using deterministic signals. ' +
         'Returns the shared MCP result envelope with bounded failure categories, confidence, stable evidence IDs, body-shape excerpts, and suggested next actions; raw request and response body values are omitted. ' +
         'Optionally set includeNarrative:true to send only the bounded deterministic cluster summaries (no request/response values) to the configured AI provider for an additive summary. ' +
-        'Call with a runId returned by an async run_* tool. Page large runs with offset and limit; follow nextActions to fetch another diagnosis page.',
+        'Call with a runId returned by an async run_* tool. Page large runs with offset and limit; follow nextActions to fetch another diagnosis page. Example: diagnose_run({ runId: "run-123", limit: 20 }). Use runId, not a request name.',
       inputSchema: {
         type: 'object',
         properties: {
           runId: { type: 'string', description: 'Run ID returned by an async run_* call.' },
+          baselineRunId: { type: 'string', description: 'Optional persisted baseline run ID to report with the diagnosis.' },
           offset: { type: 'integer', minimum: 0, description: 'Zero-based failure offset (default: 0).' },
           limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Failures to diagnose on this page (default: 50, maximum: 50).' },
           includeNarrative: {
@@ -42,18 +43,18 @@ export function buildAiTools(
     {
       name: `${prefix}${GENERIC_TOOL_NAMES.compareRuns}`,
       description:
-        'Compare two completed persisted runs for the same suite. Reports pass/fail, HTTP status, failed assertion count, response-shape, and material latency changes with value-safe evidence. ' +
+        'Compare two completed persisted runs for the same suite. Reports pass/fail, HTTP status, failed assertion count, response-shape, and material latency changes with value-safe evidence. Example: compare_runs({ suite: "Smoke", baselineRunId: "run-1", currentRunId: "run-2" }). ' +
         'Two runs can show an outcome change but cannot establish flakiness; that requires comparable run history.',
       inputSchema: {
         type: 'object',
         properties: {
           suite: suiteEnum(true),
-          baselineRunId: { type: 'string', description: 'Persisted baseline run ID from suite history.' },
+          baselineRunId: { type: 'string', description: 'Optional persisted baseline run ID; omit to infer the last compatible green run.' },
           currentRunId: { type: 'string', description: 'Persisted current run ID from suite history.' },
           offset: { type: 'integer', minimum: 0, description: 'Zero-based difference offset (default: 0).' },
           limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Differences to return (default: 50, maximum: 50).' },
         },
-        required: ['suite', 'baselineRunId', 'currentRunId'],
+        required: ['suite', 'currentRunId'],
       },
       annotations: { readOnlyHint: true },
     },
@@ -438,6 +439,26 @@ export function buildAiTools(
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
 
+    // validate_response_contract — D-04 deterministic response-vs-OpenAPI schema validation
+    {
+      name: `${prefix}${GENERIC_TOOL_NAMES.validateResponseContract}`,
+      description:
+        'Validate a JSON response body against an OpenAPI success-response schema deterministically. ' +
+        'Reuses the existing JSON-schema validator and returns bounded schema-path errors. Example: ' +
+        'validate_response_contract({ specPath: "openapi.json", method: "GET", path: "/users/1", responseBody: "{}" }).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          specPath: { type: 'string', description: 'Absolute or workspace-relative OpenAPI JSON/YAML path.' },
+          method: { type: 'string', description: 'HTTP method.' },
+          path: { type: 'string', description: 'Request path as present in the spec.' },
+          responseBody: { description: 'Response body (JSON string or parsed object).' },
+          statusCode: { type: 'integer', description: 'Optional status code; defaults to the first 2xx response.' },
+        },
+        required: ['specPath', 'method', 'path', 'responseBody'],
+      },
+      annotations: { readOnlyHint: true },
+    },
     // validate_against_spec — deterministic spec drift detection
     {
       name: `${prefix}${GENERIC_TOOL_NAMES.validateAgainstSpec}`,

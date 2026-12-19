@@ -2,6 +2,7 @@
 
 import { classifyRunFailures, type RunDiagnosticResult } from '../../infrastructure/analysis/run-diagnostics';
 import { buildRunFailureClusters, getRunFailureNextAction } from '../../infrastructure/analysis/run-failure-clusters';
+import { resolveRunBaseline } from '../../infrastructure/analysis/run-history';
 import { createRunDiagnosisNarrative } from '../../infrastructure/analysis/run-diagnosis-narrative';
 import {
   buildRunFailureEvidencePage,
@@ -128,6 +129,22 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
       }
     }
 
+    let baseline: unknown;
+    if (typeof args.baselineRunId === 'string' && args.baselineRunId.trim()) {
+      const requested = args.baselineRunId.trim();
+      try {
+        const suites = await services.testSuite?.getAllSuites?.() ?? [];
+        const suite = suites.find((s) => s.name === record.suiteName || s.id === record.suiteName);
+        if (suite) {
+          baseline = await resolveRunBaseline(services.resultStorage, { suiteId: suite.id, baselineRunId: requested });
+        } else {
+          baseline = { status: 'missing', baselineRunId: requested, reason: 'The suite for this run could not be resolved for baseline lookup.' };
+        }
+      } catch (error) {
+        baseline = { status: 'missing', baselineRunId: requested, reason: error instanceof Error ? error.message : String(error) };
+      }
+    }
+
     const totalFailures = record.failedRequests.length;
     const nextOffset = offset + page.length;
     const truncated = nextOffset < totalFailures || evidencePage.truncated;
@@ -137,6 +154,7 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
         runId: record.id,
         runStatus: record.status,
         runSummary: record.summary,
+        ...(baseline ? { baseline } : {}),
         diagnosed: classifications.length,
         clusterCount: clusters.length,
         clusters,
@@ -160,6 +178,9 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
       },
       warnings,
       truncated,
+      artifacts: record.reportPath
+        ? [{ type: 'html-report', uri: `file://${record.reportPath}` }]
+        : [],
       nextActions: truncated ? [{
         tool: GENERIC_TOOL_NAMES.diagnoseRun,
         args: { runId: record.id, offset: nextOffset, limit },

@@ -168,6 +168,9 @@ export interface McpCorsConfig {
  */
 export type McpToolMode = 'flat' | 'drilldown' | 'auto' | 'execution-only';
 
+/** Optional selectable capability profile for tools/list (B-07). */
+export type McpToolProfile = 'full' | 'read-only' | 'execution' | 'diagnose' | 'maintain' | 'author';
+
 /**
  * MCP Server project-level configuration (stored in http-forge.config.json)
  */
@@ -202,6 +205,8 @@ export interface McpConfig {
      * tools, or `flat` to always emit one tool per request.
      */
     toolMode: McpToolMode;
+    /** Optional tool-list capability profile; defaults to full (backward compatible). */
+    toolProfile?: McpToolProfile;
     /**
      * When `toolMode` is `auto`, switch to drilldown once the number of request
      * tools would exceed this count. Ignored for `flat` and `drilldown`.

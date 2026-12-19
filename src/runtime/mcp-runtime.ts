@@ -24,6 +24,7 @@ import { buildPromptResult, MCP_PROMPTS } from './mcp-prompts';
 import { McpRunStore } from './mcp-run-store';
 import { FileAssertionRepairAuditLog } from './mcp-audit-log';
 import { FileMcpMutationAuditLog } from './mcp-mutation-audit-log';
+import { listMcpResources, readMcpResource } from './mcp-resources';
 import { getMcpErrorCode } from './mcp-errors';
 import {
   filterMcpToolsForProtocol,
@@ -208,7 +209,7 @@ async function dispatchRpc(
       const initializeParams = (rpc.params ?? {}) as Record<string, unknown>;
       return {
         protocolVersion: negotiateMcpProtocolVersion(initializeParams.protocolVersion),
-        capabilities: { tools: {}, prompts: {} },
+        capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: { name: 'http-forge', version: '1.0.0' },
         instructions:
           'You are assisting with HTTP API testing via HTTP Forge. ' +
@@ -308,6 +309,42 @@ async function dispatchRpc(
         return result;
       } finally {
         disposeContainer(container);
+      }
+    }
+
+    case 'resources/list': {
+      const own = !instance.container;
+      const container = instance.container ?? createNodeContainer(instance.workspaceFolder);
+      try {
+        return {
+          resources: await listMcpResources({
+            collectionService: container.collection,
+            testSuiteService: container.testSuite,
+            runStore: instance.runStore,
+            workspaceFolder: instance.workspaceFolder,
+          }),
+        };
+      } finally {
+        if (own) disposeContainer(container);
+      }
+    }
+
+    case 'resources/read': {
+      const params = (rpc.params ?? {}) as Record<string, unknown>;
+      const uri = params.uri;
+      if (typeof uri !== 'string' || !uri) throw new Error('Missing resource uri');
+      const own = !instance.container;
+      const container = instance.container ?? createNodeContainer(instance.workspaceFolder);
+      try {
+        const content = await readMcpResource(uri, {
+          collectionService: container.collection,
+          testSuiteService: container.testSuite,
+          runStore: instance.runStore,
+          workspaceFolder: instance.workspaceFolder,
+        });
+        return { contents: [content] };
+      } finally {
+        if (own) disposeContainer(container);
       }
     }
 
@@ -577,6 +614,7 @@ async function dispatchTool(
           workspaceFolder,
           assertionRepairAuditLog: new FileAssertionRepairAuditLog(workspaceFolder),
           mcpMutationAuditLog: new FileMcpMutationAuditLog(workspaceFolder),
+          auditSource: 'mcp',
           ...(aiProvider ? { aiProvider } : {}),
         },
         instance.runStore,

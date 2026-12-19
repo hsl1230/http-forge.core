@@ -77,9 +77,28 @@ A regression fails the suite with the case ID and the mismatched expectation.
    Do not assert internal implementation ordering unless the contract requires
    it.
 
-## Quality warning coverage
+## Quality warning coverage (E-05)
 
-Repair proposals that only assert an observed `4xx`/`5xx` status receive an
-explicit warning ("observed error response"). This is a narrow guard against
-blindly matching a broken response; broader assertion-quality scoring (E-05) is
-tracked separately.
+`infrastructure/ai/assertion-quality.ts` provides a non-blocking rubric used by
+`suggest_assertions` and repair previews. It flags tautological tests,
+status-only assertions, no-assertion scripts and observed error-status acceptance
+with severity/reason; it distinguishes "matches observed behaviour" from
+"asserts intended contract" and never blocks simple legitimate tests by default.
+Repair proposals that only assert an observed `4xx`/`5xx` status still receive the
+explicit "observed error response" warning.
+
+## Live-model harness (E-03)
+
+`infrastructure/ai/live-evaluation.ts` is an explicit opt-in harness over the same
+repair corpus. Callers inject a provider and model/prompt-version metadata; the
+report contains per-case validity, prompt-size/estimated-input-token metrics and
+aggregate accuracy, but no prompts or response bodies. It is never required for
+CI (CI uses the deterministic runner) and never records secrets.
+
+## Local product metrics (E-04)
+
+`infrastructure/metrics/ai-loop-metrics.ts` records local count-only events
+(proposal generated/applied/rejected, verification outcomes) in
+`.http-forge/metrics/ai-loop.json` only when `HTTP_FORGE_AI_METRICS=1`. No request
+content, headers, URLs or secrets are stored; there is no upload path. Recording
+is disabled by default and assertion-repair behavior is unchanged when disabled.
