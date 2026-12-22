@@ -329,6 +329,10 @@ export type { IForgeEnv } from './infrastructure/environment/forge-env';
 // Environment interfaces now in src/types/environment-config.ts
 export { VariableInterpolator, VariableResolver } from './infrastructure/environment/variable-interpolator';
 export type { VariableResolverConfig } from './infrastructure/environment/variable-interpolator';
+export { createScopedResolver, createVariableScope, mergeVariableScopes } from './infrastructure/environment/variable-scope';
+export type { EnvironmentVariableScopeSource, VariableScope } from './infrastructure/environment/variable-scope';
+export { resolveCollectionVariables } from './infrastructure/collection/collection-variable-scope';
+export type { CollectionVariableSource } from './infrastructure/collection/collection-variable-scope';
 export type { IEnvironmentConfigService, LocalConfig, ResolvedEnvironment, SharedConfig } from './types/environment-config';
 
 // ============================================================

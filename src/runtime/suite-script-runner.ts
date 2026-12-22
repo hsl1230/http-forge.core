@@ -7,6 +7,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ServiceContainer } from '../di/service-container';
+import { resolveCollectionVariables } from '../infrastructure/collection/collection-variable-scope';
 import type { PreRequestScriptContext, ResponseContext } from '../infrastructure/script/interfaces';
 import type { ExecutionRequest } from '../types/types';
 import { toStringRecord } from './execution-helpers';
@@ -90,9 +91,13 @@ export class SuiteScriptRunner {
       query: options?.request?.query ?? {},
     };
 
+    const collectionId = this.resolveCollectionId(node);
+    const collectionVariables = resolveCollectionVariables(container.collection, collectionId);
+
     const scriptContext: PreRequestScriptContext = {
       request: requestContext,
       variables: toStringRecord(state.vars as Record<string, unknown>),
+      collectionVariables,
       environmentVariables: resolvedEnv?.variables || {},
       globals: { ...initialGlobals },
       iterationData: { ...(this.deps.getIterationRow(iter) ?? {}) },
@@ -151,6 +156,24 @@ export class SuiteScriptRunner {
     } finally {
       session.dispose?.();
     }
+  }
+
+  private resolveCollectionId(node: any): string | undefined {
+    const direct = node?.request?.collectionId ?? node?.collectionId;
+    if (typeof direct === 'string' && direct) return direct;
+    if (this.deps.state.lastCollectionId) return this.deps.state.lastCollectionId;
+
+    const suite = this.deps.suite;
+    const candidates = [
+      ...(Array.isArray(suite?.requests) ? suite.requests : []),
+      ...(Array.isArray(suite?.nodes) ? suite.nodes : []),
+    ];
+    const ids = new Set<string>();
+    for (const candidate of candidates) {
+      const id = candidate?.request?.collectionId ?? candidate?.collectionId;
+      if (typeof id === 'string' && id) ids.add(id);
+    }
+    return ids.size === 1 ? [...ids][0] : undefined;
   }
 
   private safeNodeName(node: any): string {

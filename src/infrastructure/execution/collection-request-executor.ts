@@ -13,6 +13,7 @@
 
 import { IEnvironmentConfigService } from '../../types/environment-config';
 import { IWebSocketClient, ISocketIoClient } from '../../types/platform';
+import { createVariableScope, mergeVariableScopes, VariableScope } from '../environment/variable-scope';
 import {
     ExecutionRequest,
     ExecutionResult,
@@ -159,15 +160,15 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
         let prepared: PreparedRequest | null = null;
         let requestLocalWrites: Record<string, string> = {};
         let modifiedCollectionVariables: Record<string, string> = { ...this.collectionVariables };
+        let preEnvironmentVariables: Record<string, string> | undefined;
         let preScriptResult: unknown;
         let postScriptResult: unknown;
 
         try {
             // Phase 1: Run pre-request scripts in shared session.
             // Seed the resolution scope before scripts run so requests without a
-            // pre-request script still resolve collection/environment/iteration
-            // variables in the URL, headers, and body. Mirrors the Postman
-            // non-global cascade used by the script session's toLocalObject().
+            // pre-request script still resolve collection, environment, iteration,
+            // and local variables in the URL, headers, and body.
             let currentVariables: Record<string, string> = {
                 ...this.collectionVariables,
                 ...(resolvedEnv.variables || {}),
@@ -187,7 +188,7 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
                 const preResult = await session.executePreRequest(preRequestScripts);
                 preScriptResult = preResult;
                 requestLocalWrites = preResult.requestLocalWrites || requestLocalWrites;
-
+                preEnvironmentVariables = preResult.modifiedEnvironmentVariables || preEnvironmentVariables;
                 modifiedCollectionVariables = preResult.modifiedCollectionVariables || modifiedCollectionVariables;
 
                 // Stream console output
@@ -245,12 +246,23 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
                 }
             }
 
+            // Resolve through the shared Postman cascade, including fresh runtime
+            // globals and variables written by pre-request scripts.
+            const resolutionScope: VariableScope = createVariableScope(this.envConfigService, {
+                environment: preEnvironmentVariables ?? resolvedEnv.variables ?? {},
+                collectionVariables: modifiedCollectionVariables,
+                iterationData: this.iterationData,
+                localVariables: { ...variables, ...requestLocalWrites },
+            });
+            currentVariables = mergeVariableScopes(resolutionScope, false);
+
             // Phase 2: Prepare request (resolve variables, auth, body encoding)
             prepared = await this.requestPreparer.prepareRequest(
                 requestToExecute,
                 this.environment,
                 resolvedEnv,
-                currentVariables
+                currentVariables,
+                resolutionScope
             );
 
             const { url, headers, body, method } = prepared;

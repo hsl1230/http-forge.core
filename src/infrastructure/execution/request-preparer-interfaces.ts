@@ -9,6 +9,7 @@
 
 import { ResolvedEnvironment } from '../../types/environment-config';
 import { ExecutionRequest, PreparedRequest } from '../../types/types';
+import type { VariableScope } from '../environment/variable-scope';
 
 /**
  * Request Preparer Service Interface
@@ -32,12 +33,14 @@ export interface IRequestPreparer {
      * @param environment - Environment name for variable resolution
      * @param resolvedEnv - Resolved environment configuration
      * @param extraVariables - Optional extra variables (for data files, script variables)
+     * @param scope - Optional layered variable scope (collection, iteration, local)
      * @returns Prepared request ready for HTTP execution
      */
     prepareRequest(
         input: ExecutionRequest,
         environment: string,
         resolvedEnv: ResolvedEnvironment,
-        extraVariables?: Record<string, string>
+        extraVariables?: Record<string, string>,
+        scope?: VariableScope
     ): Promise<PreparedRequest>;
 }
