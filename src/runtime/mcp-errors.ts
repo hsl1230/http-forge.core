@@ -6,6 +6,7 @@ export const MCP_ERROR_CODES = [
   'PROVIDER_UNAVAILABLE',
   'NEEDS_APPROVAL',
   'TRUNCATED',
+  'FORBIDDEN',
   'INTERNAL',
 ] as const;
 
@@ -26,6 +27,7 @@ export function getMcpErrorCode(error: unknown): McpErrorCode {
   if (/\b(required|missing|must be|invalid argument)\b/i.test(message)) return 'VALIDATION';
   if (/not found|does not exist|unknown tool/i.test(message)) return 'NOT_FOUND';
   if (/provider.*(unavailable|not configured)|no ai provider/i.test(message)) return 'PROVIDER_UNAVAILABLE';
+  if (/forbidden|not allowed|permission|unauthorized/i.test(message)) return 'FORBIDDEN';
   if (/approval|approve/i.test(message)) return 'NEEDS_APPROVAL';
   return 'INTERNAL';
 }

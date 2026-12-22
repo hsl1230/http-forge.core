@@ -26,7 +26,7 @@ import { FileAssertionRepairAuditLog } from './mcp-audit-log';
 import { FileMcpMutationAuditLog } from './mcp-mutation-audit-log';
 import { SharedProposalRegistry } from '../infrastructure/proposals/shared-proposal-registry';
 import { listMcpResources, readMcpResource } from './mcp-resources';
-import { getMcpErrorCode } from './mcp-errors';
+import { getMcpErrorCode, McpToolError } from './mcp-errors';
 import {
   filterMcpToolsForProtocol,
   hasStructuredMcpOutputSchema,
@@ -129,21 +129,23 @@ function disposeContainer(container: ReturnType<typeof createNodeContainer>): vo
  * Short-lived cache of the built tools/list response, keyed by workspace folder.
  */
 const TOOL_LIST_CACHE_TTL_MS = 3000;
-const toolListCache = new Map<string, { tools: McpTool[]; expiresAt: number }>();
+const toolListCache = new Map<string, { tools: McpTool[]; profile: string; expiresAt: number }>();
 const toolListPending = new Map<string, Promise<McpTool[]>>();
 
 async function getCachedToolList(
   workspaceFolder: string,
   container: ReturnType<typeof createNodeContainer>
 ): Promise<McpTool[]> {
+  const mcpCfg = container.config.getMcpConfig();
+  const profile = mcpCfg.toolProfile ?? 'full';
   const cached = toolListCache.get(workspaceFolder);
-  if (cached && cached.expiresAt > Date.now()) return cached.tools;
+  if (cached && cached.expiresAt > Date.now() && cached.profile === profile) return cached.tools;
 
-  const pending = toolListPending.get(workspaceFolder);
+  const pendingKey = `${workspaceFolder}:${profile}`;
+  const pending = toolListPending.get(pendingKey);
   if (pending) return pending;
 
   const build = (async () => {
-    const mcpCfg = container.config.getMcpConfig();
     const isExcluded = (ex: string[] | undefined, col: { id: string; name: string }) =>
       !!ex?.length && (ex.includes(col.id) || ex.includes(col.name));
     const collections = container.collection
@@ -155,12 +157,12 @@ async function getCachedToolList(
     return buildMcpToolList(collections, suites, mcpCfg, workspaceFolder);
   })()
     .then((tools) => {
-      toolListCache.set(workspaceFolder, { tools, expiresAt: Date.now() + TOOL_LIST_CACHE_TTL_MS });
+      toolListCache.set(workspaceFolder, { tools, profile, expiresAt: Date.now() + TOOL_LIST_CACHE_TTL_MS });
       return tools;
     })
-    .finally(() => toolListPending.delete(workspaceFolder));
+    .finally(() => toolListPending.delete(pendingKey));
 
-  toolListPending.set(workspaceFolder, build);
+  toolListPending.set(pendingKey, build);
   return build;
 }
 
@@ -598,6 +600,15 @@ async function dispatchTool(
 ): Promise<unknown> {
   const workspaceFolder = instance.workspaceFolder;
   const stripped = stripToolPrefix(instance.container!, name);
+
+  const profile = instance.container!.config.getMcpConfig().toolProfile ?? 'full';
+  if (profile !== 'full') {
+    const allowedTools = await getCachedToolList(workspaceFolder, instance.container!);
+    const allowedNames = new Set(allowedTools.map((tool) => stripToolPrefix(instance.container!, tool.name)));
+    if (!allowedNames.has(stripped)) {
+      throw new McpToolError('FORBIDDEN', `Tool "${name}" is not available under toolProfile "${profile}".`);
+    }
+  }
 
   if ((Object.values(GENERIC_TOOL_NAMES) as string[]).includes(stripped)) {
     // Generic (argument-selected) tool — use the shared dispatcher.
