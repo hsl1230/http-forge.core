@@ -163,8 +163,17 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
         let postScriptResult: unknown;
 
         try {
-            // Phase 1: Run pre-request scripts in shared session
-            let currentVariables = { ...variables };
+            // Phase 1: Run pre-request scripts in shared session.
+            // Seed the resolution scope before scripts run so requests without a
+            // pre-request script still resolve collection/environment/iteration
+            // variables in the URL, headers, and body. Mirrors the Postman
+            // non-global cascade used by the script session's toLocalObject().
+            let currentVariables: Record<string, string> = {
+                ...this.collectionVariables,
+                ...(resolvedEnv.variables || {}),
+                ...this.iterationData,
+                ...variables
+            };
             let requestToExecute = { ...request };
             let nextRequest: string | null | undefined = undefined;
 
