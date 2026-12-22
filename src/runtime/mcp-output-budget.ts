@@ -12,6 +12,7 @@ export const MCP_DEFAULT_MAX_OUTPUT_BYTES = 64 * 1024;
 const HEAVY_KEYS = new Set([
   'body', 'requestBody', 'responseBody', 'headers', 'requestHeaders', 'responseHeaders',
   'consoleOutput', 'results', 'failedRequests', 'diff', 'queries', 'cookies',
+  'scripts',
 ]);
 
 export interface McpOutputBudget {

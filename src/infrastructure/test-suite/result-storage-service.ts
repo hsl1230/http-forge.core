@@ -552,9 +552,10 @@ export class ResultStorageService implements IResultStorageService {
 
     private generateRunId(): string {
         const now = new Date();
-        const date = now.toISOString().slice(0, 10).replace(/-/g, '');
-        const time = now.toTimeString().slice(0, 8).replace(/:/g, '');
-        const ms = String(now.getMilliseconds()).padStart(3, '0');
+        const iso = now.toISOString();
+        const date = iso.slice(0, 10).replace(/-/g, '');
+        const time = iso.slice(11, 19).replace(/:/g, '');
+        const ms = String(now.getUTCMilliseconds()).padStart(3, '0');
         return `run-${date}-${time}-${ms}`;
     }
 

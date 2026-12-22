@@ -6,12 +6,9 @@ import { GENERIC_TOOL_NAMES } from '../mcp-tool-schemas';
 import { withMcpResultEnvelope } from '../mcp-result-envelope';
 import type { CollectionFolderItem, CollectionRequestItem } from '../../types/collection';
 import { validateJavaScript } from '../../infrastructure/ai/proposals/validators';
-import { enumerateFolders, flattenRequests, hydrateRequest } from './helpers';
-import {
-  badRequest,
-  resolveCollectionByLabel,
-  resolveRequestByLabel,
-} from './helpers';
+import { enumerateFolders, flattenRequests, hydrateRequest, badRequest } from './helpers';
+import { McpToolError } from '../mcp-errors';
+import { resolveCollectionByLabel, resolveRequestByLabel } from './helpers';
 import {
   assertPreviewFresh,
   buildDeletePreview,
@@ -134,6 +131,9 @@ export const requestHandlers: McpToolHandler[] = [
         });
       }
       if (args.confirm !== true) throw badRequest('"confirm" must be true to delete a request');
+      if (typeof args.previewHash !== 'string' || !args.previewHash.trim()) {
+        throw new McpToolError('NEEDS_APPROVAL', 'Preview hash is required to delete a request. Run delete_request with dryRun:true first and pass the returned previewHash.');
+      }
       await assertPreviewFresh(args, previewHash, services, audit);
       await services.collection.deleteRequest(col.id, req.id);
       await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
