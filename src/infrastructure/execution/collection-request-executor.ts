@@ -77,6 +77,19 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
         this.iterationData = { ...iterationData };
     }
 
+    private buildResolutionScope(
+        environmentVariables: Record<string, string>,
+        collectionVariables: Record<string, string>,
+        localVariables: Record<string, string>
+    ): VariableScope {
+        return createVariableScope(this.envConfigService, {
+            environment: environmentVariables,
+            collectionVariables,
+            iterationData: this.iterationData,
+            localVariables,
+        });
+    }
+
     /**
      * Execute a request with full Postman parity.
      */
@@ -161,20 +174,12 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
         let requestLocalWrites: Record<string, string> = {};
         let modifiedCollectionVariables: Record<string, string> = { ...this.collectionVariables };
         let preEnvironmentVariables: Record<string, string> | undefined;
+        let skipRequest = false;
         let preScriptResult: unknown;
         let postScriptResult: unknown;
 
         try {
             // Phase 1: Run pre-request scripts in shared session.
-            // Seed the resolution scope before scripts run so requests without a
-            // pre-request script still resolve collection, environment, iteration,
-            // and local variables in the URL, headers, and body.
-            let currentVariables: Record<string, string> = {
-                ...this.collectionVariables,
-                ...(resolvedEnv.variables || {}),
-                ...this.iterationData,
-                ...variables
-            };
             let requestToExecute = { ...request };
             let nextRequest: string | null | undefined = undefined;
 
@@ -201,60 +206,56 @@ export class CollectionRequestExecutor implements ICollectionRequestExecutor {
                     nextRequest = preResult.nextRequest;
                 }
 
-                // pm.execution.skipRequest() — skip HTTP call, return immediately
-                if (preResult.skipRequest) {
-                    const emptyBody: ResolvedBody = { type: 'none', content: null };
-                    return {
-                        requestId: request.id!,
-                        name: request.name!,
-                        executedRequest: {
-                            url: request.url || '',
-                            method: request.method || 'GET',
-                            headers: {},
-                            body: emptyBody,
-                            params: {},
-                            query: {}
-                        },
-                        response: {
-                            status: 0, statusText: 'Skipped',
-                            headers: {}, body: null, time: 0, cookies: []
-                        },
-                        duration: Date.now() - startTime,
-                        timestamp: Date.now(),
-                        passed: true,
-                        assertions: [],
-                        modifiedVariables: currentVariables,
-                        requestLocalWrites,
-                        modifiedCollectionVariables,
-                        nextRequest
-                    };
-                }
+                // pm.execution.skipRequest() — skip HTTP call after resolving scope
+                skipRequest = Boolean(preResult.skipRequest);
 
-                if (preResult.success) {
-                    if (preResult.modifiedRequest) {
-                        if (preResult.modifiedRequest.url) requestToExecute.url = preResult.modifiedRequest.url;
-                        if (preResult.modifiedRequest.headers) requestToExecute.headers = preResult.modifiedRequest.headers;
-                        if (preResult.modifiedRequest.params) requestToExecute.params = preResult.modifiedRequest.params;
-                        if (preResult.modifiedRequest.query) requestToExecute.query = preResult.modifiedRequest.query;
-                        if (preResult.modifiedRequest.body !== undefined) {
-                            requestToExecute.body = preResult.modifiedRequest.body;
-                        }
-                    }
-                    if (preResult.nonGlobalVariables ?? preResult.modifiedVariables) {
-                        currentVariables = preResult.nonGlobalVariables ?? preResult.modifiedVariables!;
+                if (preResult.success && preResult.modifiedRequest) {
+                    if (preResult.modifiedRequest.url) requestToExecute.url = preResult.modifiedRequest.url;
+                    if (preResult.modifiedRequest.headers) requestToExecute.headers = preResult.modifiedRequest.headers;
+                    if (preResult.modifiedRequest.params) requestToExecute.params = preResult.modifiedRequest.params;
+                    if (preResult.modifiedRequest.query) requestToExecute.query = preResult.modifiedRequest.query;
+                    if (preResult.modifiedRequest.body !== undefined) {
+                        requestToExecute.body = preResult.modifiedRequest.body;
                     }
                 }
             }
 
             // Resolve through the shared Postman cascade, including fresh runtime
             // globals and variables written by pre-request scripts.
-            const resolutionScope: VariableScope = createVariableScope(this.envConfigService, {
-                environment: preEnvironmentVariables ?? resolvedEnv.variables ?? {},
-                collectionVariables: modifiedCollectionVariables,
-                iterationData: this.iterationData,
-                localVariables: { ...variables, ...requestLocalWrites },
-            });
-            currentVariables = mergeVariableScopes(resolutionScope, false);
+            const resolutionScope = this.buildResolutionScope(
+                preEnvironmentVariables ?? resolvedEnv.variables ?? {},
+                modifiedCollectionVariables,
+                { ...variables, ...requestLocalWrites }
+            );
+            let currentVariables: Record<string, string> = mergeVariableScopes(resolutionScope, false);
+
+            if (skipRequest) {
+                const emptyBody: ResolvedBody = { type: 'none', content: null };
+                return {
+                    requestId: request.id!,
+                    name: request.name!,
+                    executedRequest: {
+                        url: request.url || '',
+                        method: request.method || 'GET',
+                        headers: {},
+                        body: emptyBody,
+                        params: {},
+                        query: {}
+                    },
+                    response: {
+                        status: 0, statusText: 'Skipped',
+                        headers: {}, body: null, time: 0, cookies: []
+                    },
+                    duration: Date.now() - startTime,
+                    timestamp: Date.now(),
+                    passed: true,
+                    assertions: [],
+                    modifiedVariables: currentVariables,
+                    requestLocalWrites,
+                    modifiedCollectionVariables,
+                    nextRequest
+                };
+            }
 
             // Phase 2: Prepare request (resolve variables, auth, body encoding)
             prepared = await this.requestPreparer.prepareRequest(

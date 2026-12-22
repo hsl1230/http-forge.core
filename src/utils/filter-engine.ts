@@ -13,17 +13,7 @@
  */
 
 import * as crypto from 'crypto';
-
-/**
- * Deserialize typed values stored with the internal \x1E marker.
- * This keeps filter argument resolution consistent with script/runtime scopes.
- */
-function deserializeTypedValue(raw: any): any {
-    if (typeof raw === 'string' && raw.charCodeAt(0) === 0x1E) {
-        try { return JSON.parse(raw.slice(1)); } catch { return raw; }
-    }
-    return raw;
-}
+import { deserializeTypedValue } from './typed-value';
 
 /**
  * Parsed filter with name and arguments

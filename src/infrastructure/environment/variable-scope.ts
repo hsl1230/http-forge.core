@@ -29,12 +29,15 @@ export interface EnvironmentVariableScopeSource {
     getGlobalVariableLocals?(): Record<string, string>;
 }
 
-/** Flatten a scope using the Postman cascade. Deterministic: later layers win. */
-export function mergeVariableScopes(
+/**
+ * Ordered cascade layers for a scope (`globals < collection < environment <
+ * runtimeGlobals < iterationData < local`), lowest precedence first.
+ */
+export function variableScopeLayers(
     scope: VariableScope,
     includeGlobals: boolean = true
-): Record<string, string> {
-    const layers: Array<Record<string, any> | undefined> = [
+): Array<Record<string, any> | undefined> {
+    return [
         includeGlobals ? scope.globals : undefined,
         scope.collection,
         scope.environment,
@@ -42,8 +45,15 @@ export function mergeVariableScopes(
         scope.iterationData,
         scope.local,
     ];
+}
+
+/** Flatten a scope using the Postman cascade. Deterministic: later layers win. */
+export function mergeVariableScopes(
+    scope: VariableScope,
+    includeGlobals: boolean = true
+): Record<string, string> {
     const merged: Record<string, string> = {};
-    for (const layer of layers) {
+    for (const layer of variableScopeLayers(scope, includeGlobals)) {
         for (const [key, value] of Object.entries(layer ?? {})) {
             if (value !== undefined) {
                 merged[key] = typeof value === 'string' ? value : String(value);

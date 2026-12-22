@@ -21,8 +21,14 @@ export function serializeTypedValue(raw: unknown): string {
  */
 export function deserializeTypedValue(raw: unknown): unknown {
     if (typeof raw === 'string' && raw.charCodeAt(0) === JSON_TYPE_MARKER_CODE) {
+        const json = raw.slice(1);
+        // Explicitly serialized `undefined` (see serializeTypedValue) renders as
+        // undefined rather than the literal "undefined".
+        if (json === 'undefined') {
+            return undefined;
+        }
         try {
-            return JSON.parse(raw.slice(1));
+            return JSON.parse(json);
         } catch {
             return raw;
         }
