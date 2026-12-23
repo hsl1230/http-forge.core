@@ -105,11 +105,9 @@ describe('core MCP HTTP adapter contract', () => {
       data: { collections: [] },
     });
     expect(modernCall.result.structuredContent).not.toHaveProperty('collections');
-    expect(JSON.parse(modernCall.result.content[0].text)).toMatchObject({
-      collections: [],
-      status: 'success',
-      data: { collections: [] },
-    });
+    const modernText = JSON.parse(modernCall.result.content[0].text);
+    expect(modernText).toEqual(modernCall.result.structuredContent);
+    expect(modernText).not.toHaveProperty('collections');
 
     const legacyCall = await postJson(port, {
       jsonrpc: '2.0',

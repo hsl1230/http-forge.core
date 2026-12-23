@@ -1579,8 +1579,10 @@ create/delete/variable set/unset/global set, `apply_env_vars`,
   `toMcpStructuredContent` (`runtime/mcp-result-envelope.ts`). Envelope results
   emit only the canonical `{status, summary, data, artifacts, warnings,
   truncated, nextActions}` keys because the full legacy payload is already under
-  `data`; legacy top-level fields stay in the text JSON block. Flat results are
-  emitted unchanged. Both HTTP adapters use this same helper.
+  `data`; the text fallback carries the same deduplicated JSON on these
+  revisions. Legacy revisions keep the original text JSON with its legacy
+  top-level fields. Flat results are emitted unchanged. Both HTTP adapters use
+  this same helper.
 - `mcp.toolProfile` selects `full` (default), `read-only` (annotation-derived;
   never exposes writers), `execution`, `diagnose`, `maintain` or `author`.
   Existing `toolMode` behavior is unchanged.

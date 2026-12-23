@@ -274,21 +274,28 @@ async function dispatchRpc(
 
       const text = JSON.stringify(result, null, 2);
       const rewritten = rewriteReportUris(text, instance.host, instance.port);
-      // Append a Markdown link so the report URL is clickable in Copilot Chat
-      const reportUrlMatch = rewritten.match(/"uri"\s*:\s*"(http:\/\/[^"]+\/report\?[^"]+)"/);
-      const linkSuffix = reportUrlMatch
-          ? `\n\n[View HTML Report](${reportUrlMatch[1]})`
-          : '';
-      const toolResult: Record<string, unknown> = { content: [{ type: 'text', text: rewritten + linkSuffix }] };
+      let structuredContent: Record<string, unknown> | undefined;
       if (supportsStructuredMcpOutput(protocolVersion) && hasStructuredMcpOutputSchema(name)) {
         try {
-          const structuredContent = toMcpStructuredContent(JSON.parse(rewritten));
-          if (structuredContent) {
-            toolResult.structuredContent = structuredContent;
-          }
+          structuredContent = toMcpStructuredContent(JSON.parse(rewritten));
         } catch {
           // Keep the JSON text fallback if a future tool result isn't JSON.
         }
+      }
+      // On structured-output revisions the text fallback carries the same
+      // deduplicated payload as structuredContent; legacy revisions keep the
+      // original full payload with its legacy top-level fields.
+      const contentText = structuredContent
+        ? JSON.stringify(structuredContent, null, 2)
+        : rewritten;
+      // Append a Markdown link so the report URL is clickable in Copilot Chat
+      const reportUrlMatch = contentText.match(/"uri"\s*:\s*"(http:\/\/[^"]+\/report\?[^"]+)"/);
+      const linkSuffix = reportUrlMatch
+          ? `\n\n[View HTML Report](${reportUrlMatch[1]})`
+          : '';
+      const toolResult: Record<string, unknown> = { content: [{ type: 'text', text: contentText + linkSuffix }] };
+      if (structuredContent) {
+        toolResult.structuredContent = structuredContent;
       }
       return toolResult;
     }
