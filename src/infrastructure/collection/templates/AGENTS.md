@@ -76,6 +76,7 @@ assets/suites/{suite-id}/blocks/*.block.json — external suite blocks
 |---|---|
 | Discover structure | Read JSON files directly (zero token cost) |
 | Execute request/collection/suite | CLI if installed (`http-forge run ...`), else MCP (`run_request`, etc.) |
+| Short run with optional wait | MCP run tool with `waitMs` (server cap 10,000 ms); timeout returns a `runId` |
 | Async/long-running execution | MCP with `async: true`, poll `get_run_status` |
 | Diagnose failures / suggest assertions | MCP `explain_failure`, `suggest_assertions` |
 | Design new API from intent | CLI `http-forge architect` or MCP `design_api_from_intent` |
@@ -353,6 +354,7 @@ pm.test('Has id', () => pm.expect(pm.response.json()).to.have.property('id'));
 |---|---|
 | CLI installed + shell access | CLI (lower token cost) |
 | No CLI or no shell | MCP tools |
+| Short run with optional wait | MCP run tool with `waitMs` (server cap 10,000 ms); timeout returns a `runId` |
 | Async / long-running | MCP with `async: true`, poll `get_run_status` |
 | Failure diagnosis / assertions | MCP `explain_failure`, `suggest_assertions` |
 
@@ -362,7 +364,7 @@ pm.test('Has id', () => pm.expect(pm.response.json()).to.have.property('id'));
 See Quick Reference above for the full list. Add `--include report` for HTML report. Add `--exit-code` for CI.
 
 ### MCP tools
-- **Execution:** `run_request`, `run_folder`, `run_collection`, `run_suite` (add `async: true`)
+- **Execution:** `run_request`, `run_folder`, `run_collection`, `run_suite` (use `waitMs` for bounded waiting or `async: true` for immediate return)
 - **Polling:** `get_run_status`, `get_run_summary`, `get_failed_requests`, `get_request_result`, `cancel_run`
 - **Analysis:** `explain_failure`, `suggest_assertions`, `analyze_coverage`, `ai_analyze_coverage`
 - **Discovery:** `create_request_from_endpoint`, `generate_test_suite`, `suggest_workflow`, `generate_workflow`, `check_drift`, `propose_update`

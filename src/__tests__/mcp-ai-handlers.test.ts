@@ -51,6 +51,7 @@ function makeServices(aiProvider?: IAiProvider): McpDispatchServices {
         } as unknown as McpDispatchServices['collection'],
         testSuite: {} as McpDispatchServices['testSuite'],
         environmentConfig: {} as McpDispatchServices['environmentConfig'],
+        resultStorage: {} as McpDispatchServices['resultStorage'],
         workspaceFolder: undefined,
         aiProvider,
     };
@@ -127,11 +128,15 @@ describe('MCP AI handlers — explain_failure', () => {
 
 describe('MCP AI handlers — heal_assertions', () => {
     it('includes a validated repair draft when draft=true and a provider is configured', async () => {
+        let prompt = '';
         const provider: IAiProvider = {
-            complete: async () => JSON.stringify({
-                script: `pm.test('status is 200', () => { pm.response.to.have.status(200); });`,
-                rationale: 'observed 200',
-            }),
+            complete: async (request) => {
+                prompt = request;
+                return JSON.stringify({
+                    script: `pm.test('status is 200', () => { pm.response.to.have.status(200); });`,
+                    rationale: 'observed 200',
+                });
+            },
         };
         const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.healAssertions)!;
         const ctx = makeContext(GENERIC_TOOL_NAMES.healAssertions, {
@@ -139,13 +144,45 @@ describe('MCP AI handlers — heal_assertions', () => {
             request: 'Get User',
             draft: true,
         }, provider);
+        const run = ctx.runStore.create('Demo Suite', 1);
+        run.status = 'completed';
+        run.failedRequests = [{
+            requestId: 'r1',
+            name: 'Get User',
+            status: 200,
+            body: { id: 7, name: 'Ada' },
+            failedTests: [{ name: 'old status assertion' }],
+        }];
+        ctx.args.runId = run.id;
 
         const result = await handler.handle(ctx) as {
-            task: { repairDraft?: { valid?: boolean; script?: string; warnings?: string[] } };
+            task: {
+                repairDraft?: {
+                    valid?: boolean;
+                    script?: string;
+                    warnings?: string[];
+                    proposalId?: string;
+                    proposalHash?: string;
+                    approvalRequired?: boolean;
+                    beforeEvidence?: { status?: number; failedAssertions: string[] };
+                };
+                instructions: string[];
+            };
         };
         expect(result.task.repairDraft?.valid).toBe(true);
         expect(result.task.repairDraft?.script).toContain('status is 200');
         expect(result.task.repairDraft?.warnings?.join(' ')).toContain('observed 200');
+        expect(result.task.repairDraft?.proposalId).toBeTruthy();
+        expect(result.task.repairDraft?.proposalHash).toMatch(/^[a-f0-9]{64}$/);
+        expect(result.task.repairDraft?.approvalRequired).toBe(true);
+        expect(result.task.repairDraft?.beforeEvidence).toMatchObject({
+            status: 200,
+            failedAssertions: ['old status assertion'],
+        });
+        expect(prompt).toContain('"status":200');
+        expect(prompt).toContain('"body":"{\\"id\\":7,\\"name\\":\\"Ada\\"}"');
+        expect(result.task.instructions.join(' ')).toContain('explicit user approval');
+        expect(result.task.instructions.join(' ')).not.toContain('immediately');
     });
 
     it('does not call the provider unless draft=true', async () => {
@@ -165,5 +202,80 @@ describe('MCP AI handlers — heal_assertions', () => {
         const result = await handler.handle(ctx) as { task: { repairDraft?: unknown } };
         expect(calls).toBe(0);
         expect(result.task.repairDraft).toBeUndefined();
+    });
+
+    it('builds a deterministic draft from a recorded successful response when no provider is configured', async () => {
+        const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.healAssertions)!;
+        const ctx = makeContext(GENERIC_TOOL_NAMES.healAssertions, {
+            collection: 'Demo Collection',
+            request: 'Get User',
+            draft: true,
+        });
+        const run = ctx.runStore.create('Demo Suite', 1);
+        run.status = 'completed';
+        run.failedRequests = [{
+            requestId: 'r1',
+            name: 'Get User',
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+            body: '{"id":7,"name":"Ada"}',
+            failedTests: [{ name: 'old status assertion' }],
+        }];
+        ctx.args.runId = run.id;
+
+        const result = await handler.handle(ctx) as {
+            task: {
+                repairDraft?: {
+                    valid?: boolean;
+                    script?: string;
+                    warnings?: string[];
+                    proposalId?: string;
+                    proposalHash?: string;
+                    approvalRequired?: boolean;
+                    beforeEvidence?: { status?: number; failedAssertions: string[] };
+                };
+            };
+        };
+
+        expect(result.task.repairDraft?.valid).toBe(true);
+        expect(result.task.repairDraft?.script).toContain('status(200)');
+        expect(result.task.repairDraft?.script).toContain('Response has');
+        expect(result.task.repairDraft?.warnings?.join(' ')).toContain('deterministically');
+        expect(result.task.repairDraft?.approvalRequired).toBe(true);
+        expect(result.task.repairDraft?.proposalId).toBeTruthy();
+        expect(result.task.repairDraft?.proposalHash).toMatch(/^[a-f0-9]{64}$/);
+        expect(result.task.repairDraft?.beforeEvidence).toMatchObject({
+            status: 200,
+            failedAssertions: ['old status assertion'],
+        });
+    });
+
+    it('reports why deterministic repair is unavailable for an observed error response without a provider', async () => {
+        const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.healAssertions)!;
+        const ctx = makeContext(GENERIC_TOOL_NAMES.healAssertions, {
+            collection: 'Demo Collection',
+            request: 'Get User',
+            draft: true,
+        });
+        const run = ctx.runStore.create('Demo Suite', 1);
+        run.status = 'completed';
+        run.failedRequests = [{
+            requestId: 'r1',
+            name: 'Get User',
+            status: 500,
+            headers: { 'content-type': 'application/json' },
+            body: '{"error":"upstream failure"}',
+            failedTests: [{ name: 'status is 200' }],
+        }];
+        ctx.args.runId = run.id;
+
+        const result = await handler.handle(ctx) as {
+            task: { repairDraft?: { error?: string; proposalId?: string; script?: string } };
+        };
+
+        expect(result.task.repairDraft?.error).toContain('No AI provider is configured');
+        expect(result.task.repairDraft?.error).toContain('HTTP 500');
+        expect(result.task.repairDraft?.proposalId).toBeUndefined();
+        expect(result.task.repairDraft?.script).toBeUndefined();
     });
 });

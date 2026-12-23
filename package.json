@@ -1,6 +1,6 @@
 {
   "name": "@http-forge/core",
-  "version": "1.2.3",
+  "version": "1.3.0",
   "description": "Headless Postman-compatible API testing engine for Node.js, CI/CD, OpenAPI workflows, and HTTP Forge automation",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
@@ -22,9 +22,11 @@
     "prepublishOnly": "npm run build:prod",
     "dev": "tsup --watch",
     "test": "vitest",
+    "test:ai-eval": "vitest run src/__tests__/ai-eval",
     "test:coverage": "vitest --coverage",
     "lint": "eslint src",
-    "clean": "rimraf dist"
+    "clean": "rimraf dist",
+    "smoke:agent": "node scripts/agent-smoke.mjs"
   },
   "keywords": [
     "http-forge",

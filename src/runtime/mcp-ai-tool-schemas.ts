@@ -18,6 +18,47 @@ export function buildAiTools(
   return [
     // ── AI-native tools ──────────────────────────────────────────────────────
     {
+      name: `${prefix}${GENERIC_TOOL_NAMES.diagnoseRun}`,
+      description:
+        'Classify failures from a completed async run using deterministic signals. ' +
+        'Returns the shared MCP result envelope with bounded failure categories, confidence, stable evidence IDs, body-shape excerpts, and suggested next actions; raw request and response body values are omitted. ' +
+        'Optionally set includeNarrative:true to send only the bounded deterministic cluster summaries (no request/response values) to the configured AI provider for an additive summary. ' +
+        'Call with a runId returned by an async run_* tool. Page large runs with offset and limit; follow nextActions to fetch another diagnosis page. Example: diagnose_run({ runId: "run-123", limit: 20 }). Use runId, not a request name.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          runId: { type: 'string', description: 'Run ID returned by an async run_* call.' },
+          baselineRunId: { type: 'string', description: 'Optional persisted baseline run ID to report with the diagnosis.' },
+          offset: { type: 'integer', minimum: 0, description: 'Zero-based failure offset (default: 0).' },
+          limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Failures to diagnose on this page (default: 50, maximum: 50).' },
+          includeNarrative: {
+            type: 'boolean',
+            description: 'Opt in to an AI summary of bounded failure categories and counts. No request/response values are sent. Default false.',
+          },
+        },
+        required: ['runId'],
+      },
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: `${prefix}${GENERIC_TOOL_NAMES.compareRuns}`,
+      description:
+        'Compare two completed persisted runs for the same suite. Reports pass/fail, HTTP status, failed assertion count, response-shape, and material latency changes with value-safe evidence. Example: compare_runs({ suite: "Smoke", baselineRunId: "run-1", currentRunId: "run-2" }). ' +
+        'Two runs can show an outcome change but cannot establish flakiness; that requires comparable run history.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          suite: suiteEnum(true),
+          baselineRunId: { type: 'string', description: 'Optional persisted baseline run ID; omit to infer the last compatible green run.' },
+          currentRunId: { type: 'string', description: 'Persisted current run ID from suite history.' },
+          offset: { type: 'integer', minimum: 0, description: 'Zero-based difference offset (default: 0).' },
+          limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Differences to return (default: 50, maximum: 50).' },
+        },
+        required: ['suite', 'currentRunId'],
+      },
+      annotations: { readOnlyHint: true },
+    },
+    {
       name: `${prefix}${GENERIC_TOOL_NAMES.scaffoldCollectionFromOpenApi}`,
       description:
         'Import an OpenAPI 3.0 spec (JSON or YAML) and scaffold a complete HTTP Forge collection from it. ' +
@@ -398,6 +439,26 @@ export function buildAiTools(
       annotations: { readOnlyHint: false, idempotentHint: true },
     },
 
+    // validate_response_contract — D-04 deterministic response-vs-OpenAPI schema validation
+    {
+      name: `${prefix}${GENERIC_TOOL_NAMES.validateResponseContract}`,
+      description:
+        'Validate a JSON response body against an OpenAPI success-response schema deterministically. ' +
+        'Reuses the existing JSON-schema validator and returns bounded schema-path errors. Example: ' +
+        'validate_response_contract({ specPath: "openapi.json", method: "GET", path: "/users/1", responseBody: "{}" }).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          specPath: { type: 'string', description: 'Absolute or workspace-relative OpenAPI JSON/YAML path.' },
+          method: { type: 'string', description: 'HTTP method.' },
+          path: { type: 'string', description: 'Request path as present in the spec.' },
+          responseBody: { description: 'Response body (JSON string or parsed object).' },
+          statusCode: { type: 'integer', description: 'Optional status code; defaults to the first 2xx response.' },
+        },
+        required: ['specPath', 'method', 'path', 'responseBody'],
+      },
+      annotations: { readOnlyHint: true },
+    },
     // validate_against_spec — deterministic spec drift detection
     {
       name: `${prefix}${GENERIC_TOOL_NAMES.validateAgainstSpec}`,
@@ -455,14 +516,10 @@ export function buildAiTools(
     {
       name: `${prefix}${GENERIC_TOOL_NAMES.healAssertions}`,
       description:
-        'AGENTIC TOOL — Rewrite a request\'s test script to match the actual observed response from the last run.\n\n' +
-        'This tool returns the current test script AND the last observed response. You MUST:\n' +
-        '  1. Compare the current assertions against task.lastResponse (status, body shape, headers).\n' +
-        '  2. Identify which assertions are stale or incorrect.\n' +
-        '  3. Rewrite the complete post-response script to match observed reality while keeping valid assertions.\n' +
-        '  4. Call set_request_script (phase: "post-response") with the new script immediately.\n' +
-        '  5. Do NOT ask for confirmation.\n\n' +
-        'Use this after an API change causes test failures: run the request, then call heal_assertions.',
+        'Read-only assertion repair assistant. Returns the current test script, available run evidence, and optionally a validated draft; it never changes the collection. ' +
+        'Drafts prefer the configured AI provider and fall back to deterministic assertions derived from a recorded 2xx response when no provider is configured. ' +
+        'Show the proposed script diff and evidence to the user, then wait for explicit user approval before calling set_request_script. ' +
+        'Use after an API change causes test failures: run the request, then call heal_assertions.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -472,14 +529,58 @@ export function buildAiTools(
           draft: {
             type: 'boolean',
             description:
-              'Optional: when true and an AI provider is configured, include a validated draft of the repaired script in task.repairDraft. The draft is still applied explicitly with set_request_script.',
+              'Optional: when true, include a validated, approval-bound repair proposal. Uses the configured AI provider when present; without one, a deterministic draft can be generated from a recorded successful (2xx) response. Error responses are reported as not deterministically repairable. After showing the diff and receiving explicit user approval, apply it with apply_assertion_repair.',
           },
         },
         required: ['collection', 'request'],
       },
       annotations: { readOnlyHint: true },
     },
+    {
+      name: `${prefix}${GENERIC_TOOL_NAMES.applyAssertionRepair}`,
+      description:
+        'Apply a previously previewed assertion repair after the user explicitly approves its exact proposal ID and hash in the MCP host confirmation prompt. ' +
+        'Rejects stale scripts and altered previews. Verification runs only GET, HEAD, or OPTIONS requests, and only when an explicit environment is supplied; other cases are reported as inconclusive.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          collection: collectionEnum(true),
+          request: { type: 'string', description: 'Request name, slug, or id from the preview.' },
+          proposalId: { type: 'string', description: 'proposalId returned by heal_assertions.' },
+          proposalHash: { type: 'string', description: 'Exact proposalHash returned by heal_assertions.' },
+          approved: { type: 'boolean', description: 'Must be true only after the user approves this exact preview.' },
+          environment: { type: 'string', description: 'Explicit environment for safe-method verification. Omit to apply after approval without making a network request; verification is then inconclusive.' },
+        },
+        required: ['collection', 'request', 'proposalId', 'proposalHash', 'approved'],
+      },
+      annotations: { idempotentHint: false, openWorldHint: true },
+    },
 
+    {
+      name: `${prefix}${GENERIC_TOOL_NAMES.suggestStructuralImprovements}`,
+      description: 'Suggest structural collection improvements (rename/duplicate/merge/move/reorder/remove) and register a previewable proposal (C-04).',
+      inputSchema: {
+        type: 'object',
+        properties: { collection: collectionEnum(true) },
+        required: ['collection'],
+      },
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: `${prefix}${GENERIC_TOOL_NAMES.applyStructuralImprovements}`,
+      description: 'Apply structural improvements to a collection; supports dryRun preview and an optional registry proposalId/proposalHash (C-04).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          collection: collectionEnum(true),
+          improvements: { type: 'array', description: 'Array of structural improvement objects.' },
+          proposalId: { type: 'string', description: 'Optional proposal id from suggest_structural_improvements.' },
+          proposalHash: { type: 'string', description: 'Optional exact proposal hash approval.' },
+        },
+        required: ['collection', 'improvements'],
+      },
+      annotations: { idempotentHint: false },
+    },
     // generate_iteration_data — agentic test data generation
     {
       name: `${prefix}${GENERIC_TOOL_NAMES.generateIterationData}`,

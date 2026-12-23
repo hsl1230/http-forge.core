@@ -18,6 +18,8 @@ import type { Collection } from '../types/collection';
 import { McpDispatchServices, McpRunCallbacks, McpToolContext } from './mcp-handlers/types';
 import { GENERIC_TOOL_REGISTRY } from './mcp-handlers/registry';
 import type { McpRunStore } from './mcp-run-store';
+import { redactMcpResult } from './mcp-result-redaction';
+import { applyMcpDetailProjection, applyMcpOutputBudget } from './mcp-output-budget';
 import { GENERIC_TOOL_NAMES, type GenericToolName } from './mcp-tool-schemas';
 
 export type { McpDispatchServices, McpRunCallbacks } from './mcp-handlers/types';
@@ -74,5 +76,22 @@ export async function dispatchGenericTool(
   }
   const collections: Collection[] = services.collection.getAllCollections();
   const ctx: McpToolContext = { tool, args, services, runStore, callbacks, collections };
-  return handler.handle(ctx);
+  const result = await handler.handle(ctx);
+  // C-01/B-03: every generic MCP result crosses this single boundary; redact
+  // a projection (the handler's in-memory state is untouched), apply the
+  // optional detail projection, then enforce the shared byte budget.
+  const redacted = redactMcpResult(result);
+  const projected = applyMcpDetailProjection(redacted, args.detail);
+  const bounded = applyMcpOutputBudget(projected);
+  if (bounded && typeof bounded === 'object' && !Array.isArray(bounded)) {
+    const record = bounded as Record<string, unknown>;
+    if (record.truncated === true && Array.isArray(record.nextActions) && record.nextActions.length === 0 && args.detail !== 'summary') {
+      record.nextActions = [{
+        tool,
+        args: { ...args, detail: 'summary' },
+        why: 'The result was truncated by the MCP output budget; request detail:"summary" for a compact projection.',
+      }];
+    }
+  }
+  return bounded;
 }

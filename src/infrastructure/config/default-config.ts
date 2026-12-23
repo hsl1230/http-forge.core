@@ -66,6 +66,7 @@ export const DEFAULT_CONFIG: HttpForgeConfig = {
         toolPrefix: '',
         maxRequestsPerCall: 500,
         toolMode: 'auto',
+        toolProfile: 'full',
         drilldownThreshold: 100,
         toolPageSize: 200,
         cors: {

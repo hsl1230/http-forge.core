@@ -38,11 +38,46 @@ export type { FlatRequest } from './runtime/mcp-collection-utils';
 export { applyMcpBodyTruncation, CACHE_BUSTING_TOOLS, dispatchGenericTool } from './runtime/mcp-dispatcher';
 export type { McpDispatchServices, McpRunCallbacks } from './runtime/mcp-dispatcher';
 export { buildPromptResult, MCP_PROMPTS } from './runtime/mcp-prompts';
+export { findOpenApiResponseSchema, loadOpenApiSpecFile, validateResponseAgainstSchema, validateResponseAgainstSpec } from './infrastructure/contract/response-contract';
+export { runMaintenanceWorkflow } from './infrastructure/maintenance/maintenance-workflow';
+export { SharedProposalRegistry, proposalHashOf } from './infrastructure/proposals/shared-proposal-registry';
+export type { SharedProposalInput, SharedProposalKind, SharedProposalRecord, SharedProposalState } from './infrastructure/proposals/shared-proposal-registry';
+export type { MaintenanceAction, MaintenancePolicy, MaintenanceReport } from './infrastructure/maintenance/maintenance-workflow';
+export type { ContractValidationError, ContractValidationResult } from './infrastructure/contract/response-contract';
+export { listMcpResources, readMcpResource, MCP_RESOURCE_SCHEME } from './runtime/mcp-resources';
+export type { McpResourceDef, McpResourceContent } from './runtime/mcp-resources';
 export type { McpPromptArg, McpPromptDef, PromptResult } from './runtime/mcp-prompts';
 export { McpRunStore } from './runtime/mcp-run-store';
+export { MCP_ERROR_CODES, McpToolError, getMcpErrorCode } from './runtime/mcp-errors';
+export type { McpErrorCode } from './runtime/mcp-errors';
+export { createMcpResultEnvelope, withMcpResultEnvelope, MCP_RESULT_ENVELOPE_KEYS, toMcpStructuredContent } from './runtime/mcp-result-envelope';
+export type {
+  McpNextAction,
+  McpOperationStatus,
+  McpResultEnvelope,
+  McpResultEnvelopeOptions,
+} from './runtime/mcp-result-envelope';
 export type { McpRunRecord } from './runtime/mcp-run-store';
+export { FileAssertionRepairAuditLog, readAssertionRepairAuditLog } from './runtime/mcp-audit-log';
+export { FileMcpMutationAuditLog, readMcpMutationAuditLog } from './runtime/mcp-mutation-audit-log';
+export type { McpMutationAuditEvent, IMcpMutationAuditLog, McpAuditSource } from './runtime/mcp-handlers/types';
+export type { AssertionRepairAuditEvent, IAssertionRepairAuditLog } from './runtime/mcp-handlers/types';
 export { buildMcpToolList, decodeCursor, encodeCursor } from './runtime/mcp-tool-builder';
 export type { McpTool } from './runtime/mcp-tool-builder';
+export {
+  filterMcpToolsForProtocol,
+  getMcpToolOutputSchema,
+  hasStructuredMcpOutputSchema,
+  negotiateMcpProtocolVersion,
+  supportsStructuredMcpOutput,
+  SUPPORTED_MCP_PROTOCOL_VERSIONS,
+} from './runtime/mcp-protocol-compat';
+export {
+  getMcpOutputSchema,
+  MCP_OUTPUT_SCHEMAS,
+  validateMcpOutput,
+} from './runtime/mcp-output-schemas';
+export type { McpOutputSchema } from './runtime/mcp-output-schemas';
 export {
     buildCollectionToolDescription,
     buildCollectionToolName,
@@ -137,8 +172,10 @@ export {
     formatConsoleOutput, hasChanged, normalizeHeaders, requestScriptSources
 } from './infrastructure/script/script-utils';
 export type { ConsoleMessage } from './infrastructure/script/script-utils';
-export { applyExtractionPlan, buildExtractionPlan, redactFullResponse, redactFullResultDetails, redactHeaders, redactHistoryEntry } from './infrastructure/security/sensitive-data-redactor';
+export { applyExtractionPlan, buildExtractionPlan, redactFullResponse, redactFullResultDetails, redactHeaders, redactHistoryEntry, redactSensitiveText } from './infrastructure/security/sensitive-data-redactor';
 export type { SensitiveExtraction } from './infrastructure/security/sensitive-data-redactor';
+export { redactMcpResult } from './runtime/mcp-result-redaction';
+export { applyMcpDetailProjection, applyMcpOutputBudget, MCP_DEFAULT_MAX_OUTPUT_BYTES } from './runtime/mcp-output-budget';
 export { getSecretValues } from './infrastructure/security/secret-values';
 
 // ============================================================
@@ -211,9 +248,31 @@ export type { AiRetryOptions } from './infrastructure/ai/ai-utils';
 export { AnthropicProvider, createEnvAiProvider, OpenAiProvider } from './infrastructure/ai/http-providers';
 export * from './infrastructure/ai/proposals';
 export { proposeAssertionRepair } from './infrastructure/ai/assertion-repair';
+export { UNTRUSTED_DATA_POLICY, untrustedEvidenceBlock, wrapUntrustedEvidence } from './infrastructure/ai/prompt-boundary';
 export type { AssertionRepairOptions, AssertionRepairRequest } from './infrastructure/ai/assertion-repair';
 export { enhanceCollection, suggestStructuralImprovements, applyStructuralSuggestions } from './infrastructure/analysis/collection-enhancer';
 export type { EnhanceCollectionOptions, EnhanceCollectionService, EnhanceProgressCallback, StructuralSuggestion } from './infrastructure/analysis/collection-enhancer';
+export { classifyRequestFailure, classifyRunFailures } from './infrastructure/analysis/run-diagnostics';
+export { buildRunFailureClusters, getRunFailureNextAction } from './infrastructure/analysis/run-failure-clusters';
+export { buildRunCascadeGroups } from './infrastructure/analysis/run-cascade';
+export type { CascadeDependency, CascadeGroupMember, RunCascadeGroup } from './infrastructure/analysis/run-cascade';
+export type { RunFailureCluster } from './infrastructure/analysis/run-failure-clusters';
+export { comparePersistedRuns } from './infrastructure/analysis/run-comparison';
+export type { ComparePersistedRunsOptions } from './infrastructure/analysis/run-comparison';
+export type {
+    RunDiagnosticAssertion,
+    RunDiagnosticResult,
+    RunFailureCategory,
+    RunFailureClassification,
+    RunFailureConfidence,
+    RunFailureEvidenceReference,
+} from './infrastructure/analysis/run-diagnostics';
+export { buildRunFailureEvidence, buildRunFailureEvidencePage } from './infrastructure/analysis/run-evidence';
+export type {
+    RunBodyShapeExcerpt,
+    RunFailureEvidence,
+    RunFailureEvidenceInput,
+} from './infrastructure/analysis/run-evidence';
 export {
     buildCoverageTrend,
     computeCoverage,
@@ -279,6 +338,10 @@ export type { IForgeEnv } from './infrastructure/environment/forge-env';
 // Environment interfaces now in src/types/environment-config.ts
 export { VariableInterpolator, VariableResolver } from './infrastructure/environment/variable-interpolator';
 export type { VariableResolverConfig } from './infrastructure/environment/variable-interpolator';
+export { createScopedResolver, createVariableScope, mergeVariableScopes } from './infrastructure/environment/variable-scope';
+export type { EnvironmentVariableScopeSource, VariableScope } from './infrastructure/environment/variable-scope';
+export { resolveCollectionVariables } from './infrastructure/collection/collection-variable-scope';
+export type { CollectionVariableSource } from './infrastructure/collection/collection-variable-scope';
 export type { IEnvironmentConfigService, LocalConfig, ResolvedEnvironment, SharedConfig } from './types/environment-config';
 
 // ============================================================

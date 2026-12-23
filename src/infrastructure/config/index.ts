@@ -3,7 +3,7 @@
  */
 export type {
     DiscoveryConfig, EnvironmentsConfig, HttpForgeConfig,
-    IConfigService, McpConfig, McpCorsConfig, McpToolMode, ProxyConfig, RequestConfig, RestClientExportConfig, RunnerConfig, ScriptsConfig, StorageConfig
+    IConfigService, McpConfig, McpCorsConfig, McpToolMode, McpToolProfile, ProxyConfig, RequestConfig, RestClientExportConfig, RunnerConfig, ScriptsConfig, StorageConfig
 } from './config.interface';
 
 export { CONFIG_FILES, DEFAULT_CONFIG, ROOT_DIRECTORIES } from './default-config';

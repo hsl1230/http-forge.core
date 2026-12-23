@@ -6,10 +6,12 @@
  */
 
 import type { ConsoleOutputCallback } from '../infrastructure/execution/collection-request-executor-interfaces';
-import { redactHeaders } from '../infrastructure/security/sensitive-data-redactor';
+import { redactBody, redactHeaders, redactSecretValuesDeep, redactUrl } from '../infrastructure/security/sensitive-data-redactor';
+import { getSecretValues } from '../infrastructure/security/secret-values';
 import { isWarnedResult } from '../infrastructure/test-suite/assertion-status';
 import type { ResultStorageService } from '../infrastructure/test-suite/result-storage-service';
 import type { CollectionRequest, ExecutionResult, RequestAuth, RequestScripts } from '../types/types';
+import { resolveCollectionVariables } from '../infrastructure/collection/collection-variable-scope';
 import { findRequestInCollection } from './collection-traversal';
 import {
   applyOverrides,
@@ -138,6 +140,11 @@ export class SuiteRequestRunner {
       socketIoClient: container.socketIoClient,
     });
     executor.setIterationData({ ...(d.getIterationRow(iter) ?? {}) });
+    const collectionId = collection?.id ?? req.collectionId;
+    executor.setCollectionVariables(
+      resolveCollectionVariables(container.collection, collectionId)
+    );
+    state.lastCollectionId = collectionId;
 
     const execReq = applyOverrides(toExecutionRequest({ ...request, auth: effectiveAuth }), {
       headers: d.args.headers,
@@ -217,17 +224,22 @@ export class SuiteRequestRunner {
     }
 
     if (!result.passed) {
-      d.counters.failedResults.push({
+      const requestUrl = result.executedRequest?.url ?? '';
+      const requestBody = tryParseJson(result.executedRequest?.body?.content as string)
+        ?? result.executedRequest?.body?.content
+        ?? null;
+      const responseBody = tryParseJson(result.response?.body);
+      const failure = {
         name: req.name,
         requestId: req.requestId,
         iteration: iter,
         method: result.executedRequest?.method,
-        url: result.executedRequest?.url,
-        requestBody: tryParseJson(result.executedRequest?.body?.content as string) ?? result.executedRequest?.body?.content ?? null,
+        url: redactUrl(requestUrl),
+        requestBody: redactBody(requestBody),
         requestHeaders: redactHeaders(result.executedRequest?.headers ?? {}),
         status: result.response?.status,
         duration: `${result.duration}ms`,
-        body: tryParseJson(result.response?.body),
+        body: redactBody(responseBody),
         headers: getRedactedResponseHeaders(result.response?.headers),
         cookies: getRedactedCookies(result.response?.cookies),
         failedTests: result.assertions?.filter((a: any) => !a.passed).map((a: any) => ({
@@ -238,7 +250,10 @@ export class SuiteRequestRunner {
         ...(d.include.includes('consoleOutput') && result.consoleOutput?.length
           ? { consoleOutput: result.consoleOutput }
           : {}),
-      });
+      };
+      d.counters.failedResults.push(
+        redactSecretValuesDeep(failure, getSecretValues(result.executedRequest)),
+      );
       if (d.stopOnError) abortCtrl.abort();
     }
 

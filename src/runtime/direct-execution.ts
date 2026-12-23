@@ -24,6 +24,7 @@ import { InMemoryCookieJar } from '../infrastructure/cookie/in-memory-cookie-jar
 import { JUnitReportGenerator } from '../infrastructure/test-suite/junit-report-generator';
 import { ResultStorageService } from '../infrastructure/test-suite/result-storage-service';
 import type { Collection } from '../types/collection';
+import { resolveCollectionVariables } from '../infrastructure/collection/collection-variable-scope';
 import type { TestSuite } from '../infrastructure/test-suite/interfaces';
 import { TestSuiteStore } from '../infrastructure/test-suite/test-suite-store';
 import type { ExecutionResult } from '../types/types';
@@ -200,6 +201,8 @@ export async function runRequest(options: RunRequestOptions): Promise<unknown> {
       webSocketClient: container.webSocketClient,
       socketIoClient: container.socketIoClient,
     });
+
+    executor.setCollectionVariables(resolveCollectionVariables(collectionService, collection.id));
 
     const result: ExecutionResult = await executor.execute(execReq, toStringRecord(options.variables));
 

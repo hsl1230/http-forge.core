@@ -36,6 +36,22 @@ describe('MCP tool contract', () => {
         }
     });
 
+    it('advertises bounded waiting for all four run tools and paging for diagnosis', () => {
+        const runToolNames = [
+            GENERIC_TOOL_NAMES.runRequest,
+            GENERIC_TOOL_NAMES.runFolder,
+            GENERIC_TOOL_NAMES.runCollection,
+            GENERIC_TOOL_NAMES.runSuite,
+        ];
+        for (const name of runToolNames) {
+            const waitMs = tools.find((tool) => tool.name === name)?.inputSchema.properties as Record<string, unknown>;
+            expect(waitMs.waitMs).toMatchObject({ type: 'integer', minimum: 0, maximum: 10000 });
+        }
+        const diagnosisProperties = tools.find((tool) => tool.name === GENERIC_TOOL_NAMES.diagnoseRun)?.inputSchema.properties as Record<string, unknown>;
+        expect(diagnosisProperties.offset).toMatchObject({ type: 'integer', minimum: 0 });
+        expect(diagnosisProperties.limit).toMatchObject({ type: 'integer', minimum: 1, maximum: 50 });
+    });
+
     it('every registered handler name is a known generic tool constant', () => {
         const known = new Set(Object.values(GENERIC_TOOL_NAMES));
         const handlers = new Set(GENERIC_TOOL_REGISTRY.values());

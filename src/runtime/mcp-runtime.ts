@@ -11,6 +11,7 @@ import * as fs from 'fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'http';
 import * as path from 'path';
 import { ConfigService } from '../infrastructure/config/config-service';
+import { ResultStorageService } from '../infrastructure/test-suite/result-storage-service';
 import { createEnvAiProvider } from '../infrastructure/ai/http-providers';
 import { runCollection, runRequest, runSuite } from './direct-execution';
 import { decodeFolderPath, flattenRequests } from './mcp-collection-utils';
@@ -21,6 +22,18 @@ import {
 } from './mcp-dispatcher';
 import { buildPromptResult, MCP_PROMPTS } from './mcp-prompts';
 import { McpRunStore } from './mcp-run-store';
+import { FileAssertionRepairAuditLog } from './mcp-audit-log';
+import { FileMcpMutationAuditLog } from './mcp-mutation-audit-log';
+import { SharedProposalRegistry } from '../infrastructure/proposals/shared-proposal-registry';
+import { listMcpResources, readMcpResource } from './mcp-resources';
+import { getMcpErrorCode, McpToolError } from './mcp-errors';
+import { toMcpStructuredContent } from './mcp-result-envelope';
+import {
+  filterMcpToolsForProtocol,
+  hasStructuredMcpOutputSchema,
+  negotiateMcpProtocolVersion,
+  supportsStructuredMcpOutput,
+} from './mcp-protocol-compat';
 import { buildMcpToolList, decodeCursor, encodeCursor, type McpTool } from './mcp-tool-builder';
 import { parseMcpToolName, resolveFolderToken, resolveToken } from './mcp-tool-name';
 import { GENERIC_TOOL_NAMES, type GenericToolName } from './mcp-tool-schemas';
@@ -43,6 +56,7 @@ interface McpRuntimeInstance {
   container?: ReturnType<typeof createNodeContainer>;
   /** Per-instance async run record store (survives the lifetime of the server). */
   runStore: McpRunStore;
+  proposalRegistry: SharedProposalRegistry;
 }
 
 const instances = new Map<string, McpRuntimeInstance>();
@@ -63,7 +77,7 @@ interface JsonRpcResponse {
   jsonrpc: '2.0';
   id: string | number | null;
   result?: unknown;
-  error?: { code: number; message: string };
+  error?: { code: number; message: string; data?: { code: string } };
 }
 
 async function withMcpExecutionDefaults<T>(work: () => Promise<T>): Promise<T> {
@@ -116,21 +130,23 @@ function disposeContainer(container: ReturnType<typeof createNodeContainer>): vo
  * Short-lived cache of the built tools/list response, keyed by workspace folder.
  */
 const TOOL_LIST_CACHE_TTL_MS = 3000;
-const toolListCache = new Map<string, { tools: McpTool[]; expiresAt: number }>();
+const toolListCache = new Map<string, { tools: McpTool[]; profile: string; expiresAt: number }>();
 const toolListPending = new Map<string, Promise<McpTool[]>>();
 
 async function getCachedToolList(
   workspaceFolder: string,
   container: ReturnType<typeof createNodeContainer>
 ): Promise<McpTool[]> {
+  const mcpCfg = container.config.getMcpConfig();
+  const profile = mcpCfg.toolProfile ?? 'full';
   const cached = toolListCache.get(workspaceFolder);
-  if (cached && cached.expiresAt > Date.now()) return cached.tools;
+  if (cached && cached.expiresAt > Date.now() && cached.profile === profile) return cached.tools;
 
-  const pending = toolListPending.get(workspaceFolder);
+  const pendingKey = `${workspaceFolder}:${profile}`;
+  const pending = toolListPending.get(pendingKey);
   if (pending) return pending;
 
   const build = (async () => {
-    const mcpCfg = container.config.getMcpConfig();
     const isExcluded = (ex: string[] | undefined, col: { id: string; name: string }) =>
       !!ex?.length && (ex.includes(col.id) || ex.includes(col.name));
     const collections = container.collection
@@ -142,12 +158,12 @@ async function getCachedToolList(
     return buildMcpToolList(collections, suites, mcpCfg, workspaceFolder);
   })()
     .then((tools) => {
-      toolListCache.set(workspaceFolder, { tools, expiresAt: Date.now() + TOOL_LIST_CACHE_TTL_MS });
+      toolListCache.set(workspaceFolder, { tools, profile, expiresAt: Date.now() + TOOL_LIST_CACHE_TTL_MS });
       return tools;
     })
-    .finally(() => toolListPending.delete(workspaceFolder));
+    .finally(() => toolListPending.delete(pendingKey));
 
-  toolListPending.set(workspaceFolder, build);
+  toolListPending.set(pendingKey, build);
   return build;
 }
 
@@ -168,11 +184,17 @@ function rewriteReportUris(text: string, host: string, port: number): string {
   );
 }
 
-function sendRpcError(res: ServerResponse, id: string | number | null, code: number, message: string): void {
+function sendRpcError(
+  res: ServerResponse,
+  id: string | number | null,
+  code: number,
+  message: string,
+  data?: { code: string },
+): void {
   const response: JsonRpcResponse = {
     jsonrpc: '2.0',
     id,
-    error: { code, message }
+    error: { code, message, ...(data ? { data } : {}) }
   };
   sendJson(res, 200, response);
 }
@@ -182,28 +204,30 @@ function getToolPageSize(container: ReturnType<typeof createNodeContainer>): num
   return container.config.getMcpConfig().toolPageSize ?? 200;
 }
 
-async function dispatchRpc(instance: McpRuntimeInstance, rpc: JsonRpcRequest): Promise<unknown> {
+async function dispatchRpc(
+  instance: McpRuntimeInstance,
+  rpc: JsonRpcRequest,
+  protocolVersion?: string,
+): Promise<unknown> {
   switch (rpc.method) {
     case 'initialize':
+      const initializeParams = (rpc.params ?? {}) as Record<string, unknown>;
       return {
-        protocolVersion: '2024-11-05',
-        capabilities: { tools: {}, prompts: {} },
+        protocolVersion: negotiateMcpProtocolVersion(initializeParams.protocolVersion),
+        capabilities: { tools: {}, prompts: {}, resources: {} },
         serverInfo: { name: 'http-forge', version: '1.0.0' },
         instructions:
           'You are assisting with HTTP API testing via HTTP Forge. ' +
-          'When a run_suite, run_collection, or run_folder call completes with failures ' +
-          '(summary.failed > 0 or allPassed === false), automatically analyze the ' +
-          '\'failedRequests\' in the response and provide: (1) root cause for each failure, ' +
-          '(2) specific fix recommendations, (3) updated pm.test() assertion scripts where ' +
-          'relevant. Do not wait for the user to ask — proactively diagnose and suggest fixes. ' +
-          'For async runs (status: \'running\'), poll with get_run_status until complete, then ' +
-          'call get_run_summary. When get_run_summary returns a _nextStep field you MUST execute ' +
-          'it immediately — the failedRequests array is already included inline so no extra tool ' +
-          'call is needed. Analyze the failures and provide diagnosis without waiting for the user.'
+          'When a run completes with failures, use its structured nextActions when present; ' +
+          'diagnose_run returns deterministic classifications and bounded evidence. For async runs, ' +
+          'poll with get_run_status and retrieve get_run_summary when complete.'
       };
 
     case 'tools/list': {
-      const allTools = await getCachedToolList(instance.workspaceFolder, instance.container!);
+      const allTools = filterMcpToolsForProtocol(
+        await getCachedToolList(instance.workspaceFolder, instance.container!),
+        protocolVersion,
+      );
       const listParams = (rpc.params ?? {}) as Record<string, unknown>;
       const cursor = typeof listParams.cursor === 'string' ? listParams.cursor : undefined;
       const pageSize = getToolPageSize(instance.container!);
@@ -236,21 +260,44 @@ async function dispatchRpc(instance: McpRuntimeInstance, rpc: JsonRpcRequest): P
       const runResult = result as Record<string, unknown> | null;
       const runSummary = runResult?.summary as { failed?: number; allPassed?: boolean } | undefined;
       if (runSummary && ((runSummary.failed ?? 0) > 0 || runSummary.allPassed === false)) {
+        if (typeof runResult?.runId === 'string' && !Array.isArray(runResult.nextActions)) {
+          runResult.nextActions = [{
+            tool: GENERIC_TOOL_NAMES.diagnoseRun,
+            args: { runId: runResult.runId, offset: 0, limit: 50 },
+            why: 'Get deterministic failure classifications and bounded evidence.',
+          }];
+        }
         runResult!._nextStep =
-          `${runSummary.failed ?? 'Some'} request(s) failed. ` +
-          `Please analyze the 'failedRequests' above: identify the root cause of each failure, ` +
-          `suggest specific fixes (URL, auth, body, environment variables), and provide ` +
-          `updated pm.test() assertion scripts where the assertions are incorrect.`;
+          `${runSummary.failed ?? 'Some'} request(s) failed. Use diagnose_run for bounded classifications ` +
+          `and evidence, then suggest relevant fixes.`;
       }
 
       const text = JSON.stringify(result, null, 2);
       const rewritten = rewriteReportUris(text, instance.host, instance.port);
+      let structuredContent: Record<string, unknown> | undefined;
+      if (supportsStructuredMcpOutput(protocolVersion) && hasStructuredMcpOutputSchema(name)) {
+        try {
+          structuredContent = toMcpStructuredContent(JSON.parse(rewritten));
+        } catch {
+          // Keep the JSON text fallback if a future tool result isn't JSON.
+        }
+      }
+      // On structured-output revisions the text fallback carries the same
+      // deduplicated payload as structuredContent; legacy revisions keep the
+      // original full payload with its legacy top-level fields.
+      const contentText = structuredContent
+        ? JSON.stringify(structuredContent, null, 2)
+        : rewritten;
       // Append a Markdown link so the report URL is clickable in Copilot Chat
-      const reportUrlMatch = rewritten.match(/"uri"\s*:\s*"(http:\/\/[^"]+\/report\?[^"]+)"/);
+      const reportUrlMatch = contentText.match(/"uri"\s*:\s*"(http:\/\/[^"]+\/report\?[^"]+)"/);
       const linkSuffix = reportUrlMatch
           ? `\n\n[View HTML Report](${reportUrlMatch[1]})`
           : '';
-      return { content: [{ type: 'text', text: rewritten + linkSuffix }] };
+      const toolResult: Record<string, unknown> = { content: [{ type: 'text', text: contentText + linkSuffix }] };
+      if (structuredContent) {
+        toolResult.structuredContent = structuredContent;
+      }
+      return toolResult;
     }
 
     case 'prompts/list':
@@ -274,6 +321,42 @@ async function dispatchRpc(instance: McpRuntimeInstance, rpc: JsonRpcRequest): P
         return result;
       } finally {
         disposeContainer(container);
+      }
+    }
+
+    case 'resources/list': {
+      const own = !instance.container;
+      const container = instance.container ?? createNodeContainer(instance.workspaceFolder);
+      try {
+        return {
+          resources: await listMcpResources({
+            collectionService: container.collection,
+            testSuiteService: container.testSuite,
+            runStore: instance.runStore,
+            workspaceFolder: instance.workspaceFolder,
+          }),
+        };
+      } finally {
+        if (own) disposeContainer(container);
+      }
+    }
+
+    case 'resources/read': {
+      const params = (rpc.params ?? {}) as Record<string, unknown>;
+      const uri = params.uri;
+      if (typeof uri !== 'string' || !uri) throw new Error('Missing resource uri');
+      const own = !instance.container;
+      const container = instance.container ?? createNodeContainer(instance.workspaceFolder);
+      try {
+        const content = await readMcpResource(uri, {
+          collectionService: container.collection,
+          testSuiteService: container.testSuite,
+          runStore: instance.runStore,
+          workspaceFolder: instance.workspaceFolder,
+        });
+        return { contents: [content] };
+      } finally {
+        if (own) disposeContainer(container);
       }
     }
 
@@ -351,8 +434,29 @@ function startAsyncRun(
     if (record.status === 'cancelled') return; // preserve cancellation
     record.status = 'completed';
     record.completedAt = Date.now();
-    record.summary = result?.summary ?? record.summary;
-    if (result?.failedRequests) record.failedRequests = result.failedRequests;
+    if (result?.summary) {
+      record.summary = result.summary;
+    } else if (typeof result?.allPassed === 'boolean') {
+      record.summary = {
+        total: 1,
+        passed: result.allPassed ? 1 : 0,
+        failed: result.allPassed ? 0 : 1,
+        allPassed: result.allPassed,
+      };
+    }
+    if (Array.isArray(result?.results)) record.allResults = result.results;
+    else if (result && typeof result === 'object') record.allResults = [result];
+    if (Array.isArray(result?.failedRequests)) record.failedRequests = result.failedRequests;
+    else if (result?.allPassed === false) record.failedRequests = [{
+      ...result,
+      requestId: result.requestId ?? result.request ?? record.suiteName,
+      name: result.name ?? result.request ?? record.suiteName,
+      iteration: result.iteration ?? 1,
+      method: result.method ?? result.executedRequest?.method,
+      url: result.url ?? result.executedRequest?.url,
+      requestHeaders: result.requestHeaders ?? result.executedRequest?.headers,
+      requestBody: result.requestBody ?? result.executedRequest?.body,
+    }];
     if (result?.noAssertionExamples) record.noAssertionExamples = result.noAssertionExamples;
     record.reportPath = result?.report?.uri?.replace('file://', '') ?? null;
     record.progress.completed = record.progress.total;
@@ -380,7 +484,7 @@ function buildRunCallbacks(
   const workspaceFolder = instance.workspaceFolder;
   return {
     async runRequest(col, requestId, a) {
-      return withMcpExecutionDefaults(() => runRequest({
+      const execute = () => withMcpExecutionDefaults(() => runRequest({
         workspaceFolder,
         collectionId: col.id,
         requestId,
@@ -391,6 +495,11 @@ function buildRunCallbacks(
         body: a.body as string | undefined,
         include: a.include as string[] | undefined,
       }));
+      if (a.async === true) {
+        const requestName = flattenRequests(col).find(({ request }) => request.id === requestId)?.request.name ?? requestId;
+        return startAsyncRun(instance.runStore, `${col.name} / ${requestName}`, 1, execute);
+      }
+      return execute();
     },
     async runFolder(col, folderPath, a) {
       const requestCount = flattenRequests(col).filter(
@@ -500,6 +609,15 @@ async function dispatchTool(
   const workspaceFolder = instance.workspaceFolder;
   const stripped = stripToolPrefix(instance.container!, name);
 
+  const profile = instance.container!.config.getMcpConfig().toolProfile ?? 'full';
+  if (profile !== 'full') {
+    const allowedTools = await getCachedToolList(workspaceFolder, instance.container!);
+    const allowedNames = new Set(allowedTools.map((tool) => stripToolPrefix(instance.container!, tool.name)));
+    if (!allowedNames.has(stripped)) {
+      throw new McpToolError('FORBIDDEN', `Tool "${name}" is not available under toolProfile "${profile}".`);
+    }
+  }
+
   if ((Object.values(GENERIC_TOOL_NAMES) as string[]).includes(stripped)) {
     // Generic (argument-selected) tool — use the shared dispatcher.
     // A fresh container supplies the services; the run callbacks close over the instance.
@@ -513,7 +631,12 @@ async function dispatchTool(
           collection: container.collection,
           testSuite: container.testSuite,
           environmentConfig: container.environmentConfig,
+          resultStorage: new ResultStorageService(container.config),
           workspaceFolder,
+          assertionRepairAuditLog: new FileAssertionRepairAuditLog(workspaceFolder),
+          mcpMutationAuditLog: new FileMcpMutationAuditLog(workspaceFolder),
+          auditSource: 'mcp',
+          proposalRegistry: instance.proposalRegistry,
           ...(aiProvider ? { aiProvider } : {}),
         },
         instance.runStore,
@@ -683,10 +806,18 @@ function buildServer(instance: McpRuntimeInstance): Server {
         }
 
         try {
-          const result = await dispatchRpc(instance, rpc);
+          const protocolHeader = req.headers['mcp-protocol-version'];
+          const protocolVersion = typeof protocolHeader === 'string' ? protocolHeader : undefined;
+          const result = await dispatchRpc(instance, rpc, protocolVersion);
           sendJson(res, 200, { jsonrpc: '2.0', id: rpc.id ?? null, result } as JsonRpcResponse);
         } catch (error) {
-          sendRpcError(res, rpc.id ?? null, -32603, (error as Error).message || 'Internal error');
+          sendRpcError(
+            res,
+            rpc.id ?? null,
+            -32603,
+            (error as Error).message || 'Internal error',
+            { code: getMcpErrorCode(error) },
+          );
         }
         return;
       }
@@ -741,6 +872,7 @@ export async function createMcpRuntime(options: McpRuntimeOptions): Promise<McpR
     host,
     isRunning: false,
     runStore: new McpRunStore(),
+    proposalRegistry: new SharedProposalRegistry(),
   };
 
   instances.set(instanceId, instance);

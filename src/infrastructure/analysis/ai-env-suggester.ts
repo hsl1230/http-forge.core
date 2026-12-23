@@ -15,6 +15,8 @@ import { extractJsonFromLlm, withAiRetry } from '../ai/ai-utils';
 import { assembleBusinessContext, requestKnowledgeSource } from '../ai/ai-context';
 import type { EnvSuggestion } from './env-suggester';
 import { toVarName } from '../../utils/env-hints';
+import { UNTRUSTED_DATA_POLICY, untrustedEvidenceBlock } from '../ai/prompt-boundary';
+import { redactSensitiveText } from '../security/sensitive-data-redactor';
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
@@ -42,14 +44,20 @@ export async function scanCollectionForEnvVarsWithAi(
     ? requests.slice(0, 30).map((r) => collectionService.getRequestDetail(collection.id, r.id) ?? r)
     : requests.slice(0, 30);
   const summary = assembleBusinessContext(hydrated.map((r) => requestKnowledgeSource(r)));
+  const evidence = {
+    collection: {
+      name: collection.name,
+      ...(collection.description?.trim() ? { description: collection.description.trim().slice(0, 300) } : {}),
+    },
+    businessContext: summary,
+  };
 
   const prompt =
     `You are an API testing expert scanning an HTTP collection for hardcoded values.\n` +
     `Find all values that should be extracted to environment variables: base URLs, API keys/tokens, tenant or org IDs, user IDs, repeated hostnames.\n` +
     `Skip: HTTP methods, standard header names (Content-Type, Accept, Authorization key names), empty values, boolean literals, short numeric IDs.\n\n` +
-    `Collection: "${collection.name}"\n` +
-    (collection.description?.trim() ? `Description: ${collection.description.trim().slice(0, 300)}\n` : '') +
-    `\n${summary}\n\n` +
+    `${UNTRUSTED_DATA_POLICY}\n\n` +
+    `${untrustedEvidenceBlock('COLLECTION_EVIDENCE', redactSensitiveText(JSON.stringify(evidence, null, 2)))}\n\n` +
     `Return ONLY a valid JSON array (no markdown fences):\n` +
     `[{"value":"exact hardcoded string","suggestedName":"UPPER_SNAKE_CASE_NAME","reason":"one sentence","requestIds":["id1","id2"]}]`;
 

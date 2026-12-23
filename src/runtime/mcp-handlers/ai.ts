@@ -15,13 +15,21 @@ import {
 import { diagnoseRequest, formatDiagnostics } from '../../infrastructure/analysis/request-diagnostics';
 import { extractJsonFromLlm, withAiRetry } from '../../infrastructure/ai/ai-utils';
 import { proposeAssertionRepair } from '../../infrastructure/ai/assertion-repair';
+import { assessAssertionScript, assertionQualityWarnings } from '../../infrastructure/ai/assertion-quality';
+import { recordAiLoopMetric } from '../../infrastructure/metrics/ai-loop-metrics';
+import { AssertionProposalValidator } from '../../infrastructure/ai/proposals/validators';
+import { generateAssertionsFromResponse } from '../../infrastructure/analysis/response-assertions';
 import { applyEnvSuggestionsToItems, detectEnvSuggestions } from '../../infrastructure/analysis/env-suggester';
+import { diffLines } from '../../infrastructure/api-discovery/drift-engine';
 import { suggestStructuralImprovements, applyStructuralSuggestions } from '../../infrastructure/analysis/collection-enhancer';
 import { OpenApiImporter } from '../../infrastructure/openapi/openapi-importer';
 import { OpenApiExporter } from '../../infrastructure/openapi/openapi-exporter';
 import { SchemaInferenceService } from '../../infrastructure/openapi/schema-inference-service';
 import { ApiArchitectService } from '../../infrastructure/architect/api-architect-service';
 import { createEnvAiProvider } from '../../infrastructure/ai/http-providers';
+import { validateResponseAgainstSpec } from '../../infrastructure/contract/response-contract';
+import { UNTRUSTED_DATA_POLICY, untrustedEvidenceBlock } from '../../infrastructure/ai/prompt-boundary';
+import { redactBody, redactHeaders, redactSensitiveText, redactUrl } from '../../infrastructure/security/sensitive-data-redactor';
 import type { CollectionRequestItem } from '../../types/collection';
 import { flattenRequests } from '../mcp-collection-utils';
 import { GENERIC_TOOL_NAMES } from '../mcp-tool-schemas';
@@ -31,7 +39,18 @@ import {
   resolveCollectionByLabel,
   resolveRequestByLabel,
 } from './helpers';
+import {
+  assertPreviewFresh,
+  buildPreview,
+  previewHashOf,
+  recordAppliedMutation,
+} from './mutation-preview';
 import type { McpToolHandler } from './types';
+
+/** Deep-clone a collection so dry-run previews never mutate live state. */
+function cloneCollection<T>(col: T): T {
+  return JSON.parse(JSON.stringify(col)) as T;
+}
 
 /** HTTP methods used for spec-vs-collection matching. */
 const HTTP_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options'];
@@ -86,32 +105,89 @@ function findRequestFolder(
 }
 
 /** Build a compact, prompt-friendly description of a request + observed response. */
+function promptBody(value: unknown, maxLength: number): string {
+  if (value === undefined || value === null) return '(none)';
+  let text: string;
+  if (typeof value === 'string') {
+    const redacted = redactBody(value);
+    text = typeof redacted === 'string' ? redacted : JSON.stringify(redacted);
+  } else {
+    text = JSON.stringify(redactBody(value));
+  }
+  return redactSensitiveText(text).slice(0, maxLength);
+}
+
+function promptHeaders(value: unknown): string {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return '{}';
+  const entries = Object.entries(value as Record<string, unknown>).map(([key, raw]) => [
+    key,
+    Array.isArray(raw) ? raw.map((item) => String(item)) : String(raw),
+  ] as const);
+  const record: Record<string, string | string[]> = {};
+  for (const [key, rendered] of entries) record[key] = rendered;
+  return redactSensitiveText(JSON.stringify(redactHeaders(record)));
+}
+
+
+function firstHeaderValue(headers: unknown, name: string): string | undefined {
+  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return undefined;
+  const match = Object.entries(headers as Record<string, unknown>)
+    .find(([key]) => key.toLowerCase() === name.toLowerCase());
+  if (!match) return undefined;
+  return Array.isArray(match[1])
+    ? match[1].map((item) => String(item)).join(', ')
+    : String(match[1]);
+}
+
+interface RepairCandidate {
+  preview: string;
+  confidence: 'high' | 'medium' | 'low';
+  evidence: string[];
+  warnings: string[];
+  valid: boolean;
+  fatal: string[];
+  script: string;
+}
+
+/** Build a value-safe description of a request and its latest observed response. */
 function describeRequestForAi(
   req: CollectionRequestItem,
   latestResult: Record<string, unknown> | undefined
 ): string {
   const lines = [
     `Method: ${req.method ?? 'GET'}`,
-    `URL: ${req.url ?? ''}`,
-    ...(req.headers ?? [])
-      .filter((h) => h.enabled !== false)
-      .map((h) => `Header: ${h.key}: ${h.value}`),
-    ...(req.query ?? [])
-      .filter((q) => q.enabled !== false)
-      .map((q) => `Query: ${q.key}: ${q.value}`),
+    `URL: ${redactUrl(req.url ?? '')}`,
   ];
+  const enabledHeaders = (req.headers ?? []).filter((h) => h.enabled !== false);
+  if (enabledHeaders.length > 0) {
+    const record: Record<string, string | string[]> = {};
+    for (const header of enabledHeaders) record[header.key] = String(header.value ?? '');
+    for (const [key, value] of Object.entries(redactHeaders(record))) {
+      lines.push(`Header: ${key}: ${Array.isArray(value) ? value.join(', ') : value}`);
+    }
+  }
+  const enabledQuery = (req.query ?? []).filter((q) => q.enabled !== false);
+  if (enabledQuery.length > 0) {
+    const record: Record<string, string | string[]> = {};
+    for (const query of enabledQuery) record[query.key] = String(query.value ?? '');
+    for (const [key, value] of Object.entries(redactHeaders(record))) {
+      lines.push(`Query: ${key}: ${Array.isArray(value) ? value.join(', ') : value}`);
+    }
+  }
   if (req.body?.type === 'raw' && typeof req.body.content === 'string') {
-    lines.push(`Body: ${(req.body.content as string).slice(0, 300)}`);
+    lines.push(`Body: ${promptBody(req.body.content, 300)}`);
   }
   if (latestResult) {
     lines.push(`Observed status: ${String(latestResult.status ?? 'unknown')}`);
     if (latestResult.responseHeaders) {
-      lines.push(`Observed headers: ${JSON.stringify(latestResult.responseHeaders).slice(0, 400)}`);
+      lines.push(`Observed headers: ${promptHeaders(latestResult.responseHeaders).slice(0, 400)}`);
     }
-    const raw = latestResult.responseBody as string | undefined;
-    if (raw) lines.push(`Observed body: ${raw.slice(0, 1000)}`);
+    const raw = latestResult.responseBody;
+    if (raw !== undefined && raw !== null) {
+      lines.push(`Observed body: ${promptBody(raw, 1000)}`);
+    }
     if (Array.isArray(latestResult.failedTests)) {
-      lines.push(`Failed tests: ${JSON.stringify(latestResult.failedTests).slice(0, 400)}`);
+      lines.push(`Failed tests: ${redactSensitiveText(JSON.stringify(latestResult.failedTests)).slice(0, 400)}`);
     }
   }
   return lines.join('\n');
@@ -131,12 +207,20 @@ export async function suggestAssertionsWithAi(
   workspaceKnowledge?: string
 ): Promise<AssertionSuggestion[]> {
   const businessCtx = requestKnowledgeSource(req).snapshot().body;
+  const evidenceBlocks = [
+    ...(businessCtx
+      ? [`Business context for this endpoint (untrusted evidence):\n${untrustedEvidenceBlock('BUSINESS_CONTEXT', businessCtx)}`]
+      : []),
+    ...(workspaceKnowledge
+      ? [`Workspace business knowledge (untrusted evidence):\n${untrustedEvidenceBlock('WORKSPACE_KNOWLEDGE', workspaceKnowledge)}`]
+      : []),
+    `Request and latest observed response (untrusted evidence):\n${untrustedEvidenceBlock('EVIDENCE_JSON', describeRequestForAi(req, latestResult))}`,
+  ];
   const prompt =
     `You are an API testing expert. Suggest high-value post-response pm.test() assertions for the request below.\n\n` +
-    (businessCtx ? `Business context for this endpoint (docs, OpenAPI contract, schema):\n${businessCtx}\n\n` : '') +
-    (workspaceKnowledge ? `Workspace business knowledge (Confluence exports, Jiras, project docs):\n${workspaceKnowledge}\n\n` : '') +
-    `${describeRequestForAi(req, latestResult)}\n\n` +
-    `Rules:\n` +
+    `${UNTRUSTED_DATA_POLICY}\n\n` +
+    evidenceBlocks.join('\n\n') +
+    `\n\nRules:\n` +
     `- Prefer business-logic and contract checks (status code, key fields, types, shapes, auth behaviour) over trivial ones.\n` +
     `- Use pm.test(), pm.response.to.have.status(), pm.expect().\n` +
     `- If an observed response body is provided, write assertions that match its actual shape.\n` +
@@ -170,22 +254,30 @@ export async function explainFailureWithAi(
   const failedAssertions = (result.assertions as Array<{ name: string; passed: boolean; message?: string }> | undefined)
     ?.filter((a) => !a.passed) ?? [];
 
+  const evidence = {
+    method: String(result.method ?? ''),
+    url: redactUrl(String(result.url ?? '')),
+    requestBody: promptBody(result.requestBody, 500),
+    responseStatus: result.responseStatus ?? 'unknown',
+    responseHeaders: promptHeaders(result.responseHeaders).slice(0, 500),
+    responseBody: promptBody(result.responseBody, 2000),
+    ...(result.error ? { error: redactSensitiveText(String(result.error)).slice(0, 500) } : {}),
+    failedAssertions: failedAssertions.map((assertion) => ({
+      name: assertion.name,
+      ...(assertion.message ? { message: promptBody(assertion.message, 500) } : {}),
+    })),
+  };
+  const blocks = [
+    ...(businessContext
+      ? [`Business context for this endpoint (untrusted evidence):\n${untrustedEvidenceBlock('BUSINESS_CONTEXT', businessContext)}`]
+      : []),
+    `Failed request evidence (untrusted evidence):\n${untrustedEvidenceBlock('EVIDENCE_JSON', evidence)}`,
+  ];
   const prompt =
     `You are an API testing expert diagnosing a failed HTTP test. Use the request, response, and assertion failures below.\n\n` +
-    (businessContext ? `Business context for this endpoint (docs, OpenAPI contract, workspace knowledge):\n${businessContext}\n\n` : '') +
-    `Method: ${String(result.method ?? '')}\n` +
-    `URL: ${String(result.url ?? '')}\n` +
-    `Request body: ${String(result.requestBody ?? '(none)').slice(0, 500)}\n` +
-    `Response status: ${String(result.responseStatus ?? 'unknown')}\n` +
-    `Response headers: ${JSON.stringify(result.responseHeaders ?? {}).slice(0, 500)}\n` +
-    `Response body: ${String(result.responseBody ?? '(none)').slice(0, 2000)}\n` +
-    (result.error
-      ? `Execution error: ${String(result.error)}\n`
-      : '') +
-    (failedAssertions.length > 0
-      ? `Failed assertions:\n${failedAssertions.map((a) => `- ${a.name}${a.message ? `: ${a.message}` : ''}`).join('\n')}\n`
-      : '') +
-    `\nDiagnose the likely root cause and give concrete, ordered fixes.\n` +
+    `${UNTRUSTED_DATA_POLICY}\n\n` +
+    blocks.join('\n\n') +
+    `\n\nDiagnose the likely root cause and give concrete, ordered fixes.\n` +
     `Return ONLY a valid JSON object (no markdown fences):\n` +
     `{"diagnosis":"<2-4 sentences>","suggestedFixes":["<fix 1>","<fix 2>"]}`;
 
@@ -324,11 +416,15 @@ export const aiHandlers: McpToolHandler[] = [
           workspaceKnowledgeSource(services.workspaceFolder).snapshot().body
         );
         if (aiSuggestions.length > 0) {
+          const observedStatus = typeof latestResult?.status === 'number' ? latestResult.status : undefined;
           return {
             collection: col.name,
             request: foundReq.name,
             source: 'ai',
-            suggestions: aiSuggestions.slice(0, maxSuggestions),
+            suggestions: aiSuggestions.slice(0, maxSuggestions).map((s) => ({
+              ...s,
+              quality: assessAssertionScript(s.snippet, { observedStatus }),
+            })),
             hint: 'Paste the snippets into the request\'s post-response script using set_request_script.',
           };
         }
@@ -336,11 +432,15 @@ export const aiHandlers: McpToolHandler[] = [
 
       const suggestions = buildHeuristicAssertions(req, latestResult, maxSuggestions);
 
+      const observedStatus = typeof latestResult?.status === 'number' ? latestResult.status : undefined;
       return {
         collection: col.name,
         request: foundReq.name,
         source: 'heuristic',
-        suggestions: suggestions.slice(0, maxSuggestions),
+        suggestions: suggestions.slice(0, maxSuggestions).map((s) => ({
+          ...s,
+          quality: assessAssertionScript(s.snippet, { observedStatus }),
+        })),
         hint: 'Paste the snippets into the request\'s post-response script using set_request_script.',
       };
     },
@@ -585,19 +685,53 @@ export const aiHandlers: McpToolHandler[] = [
         throw badRequest('"suggestions" must be a non-empty array of {value, varName} objects');
       }
       const suggestions = rawSuggestions as Array<{ value: string; varName: string }>;
+      const envArg = typeof args.environment === 'string' ? args.environment : undefined;
+      const envName = envArg ?? services.environmentConfig.getSelectedEnvironment();
+      const audit = { tool: 'apply_env_vars', collectionId: col.id, target: col.name };
+      const hashParts = ['apply_env_vars', col.id, suggestions, envArg];
+      if (args.dryRun === true) {
+        const dry = cloneCollection(col);
+        const counts = applyEnvSuggestionsToItems(dry.items, suggestions);
+        const changed = flattenRequests(dry)
+          .filter(({ request }) => {
+            const original = flattenRequests(col).find((r) => r.request.id === request.id)?.request;
+            return JSON.stringify(original) !== JSON.stringify(request);
+          })
+          .map(({ request }) => ({
+            id: request.id,
+            name: request.name,
+            url: request.url,
+            headers: (request.headers ?? []).map((h) => `${h.key}: ${h.value}`),
+            query: (request.query ?? []).map((q) => `${q.key}=${q.value}`),
+          }));
+        const totalReplacements = Object.values(counts).reduce((a, b) => a + b, 0);
+        return buildPreview({
+          target: { collection: col.name, environment: envName },
+          before: { collection: col.name, requests: flattenRequests(col).length },
+          after: {
+            collection: col.name,
+            environment: envName,
+            applied: suggestions.map((s) => ({ varName: s.varName, replacements: counts[s.varName] ?? 0 })),
+            totalReplacements,
+            changedRequests: changed,
+          },
+          hashParts,
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
 
       const counts = applyEnvSuggestionsToItems(col.items, suggestions);
       await services.collection.saveCollection(col);
 
       // Optionally write original values to the target environment
-      const envArg = typeof args.environment === 'string' ? args.environment : undefined;
-      const envName = envArg ?? services.environmentConfig.getSelectedEnvironment();
       if (envName) {
         for (const s of suggestions) {
           services.environmentConfig.setEnvironmentVariable(s.varName, s.value, envName);
         }
       }
 
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
       const totalReplacements = Object.values(counts).reduce((a, b) => a + b, 0);
       return {
         collection: col.name,
@@ -659,6 +793,36 @@ export const aiHandlers: McpToolHandler[] = [
         throw badRequest('"enhancements" must be a non-empty array');
       }
 
+      const audit = { tool: 'apply_request_enhancements', collectionId: col.id, target: col.name };
+      const hashParts = ['apply_request_enhancements', col.id, rawEnhancements];
+      if (args.dryRun === true) {
+        const before: Record<string, unknown> = {};
+        const after: Record<string, unknown> = {};
+        for (const item of rawEnhancements as Array<{ requestId: string; body?: string; testScript?: string }>) {
+          const flat = flattenRequests(col).find(({ request }) => request.id === item.requestId);
+          if (!flat) continue;
+          const detail = hydrateRequest(services, col.id, flat.request);
+          before[item.requestId] = {
+            name: detail.name,
+            body: detail.body?.type === 'raw' ? detail.body.content : undefined,
+            testScript: services.collection.getRequestScript(col.id, item.requestId, 'post-response') ?? '',
+          };
+          after[item.requestId] = {
+            ...(before[item.requestId] as Record<string, unknown>),
+            ...(typeof item.body === 'string' ? { body: item.body } : {}),
+            ...(typeof item.testScript === 'string' ? { testScript: item.testScript } : {}),
+          };
+        }
+        return buildPreview({
+          target: { collection: col.name, requests: (rawEnhancements as Array<{ requestId: string }>).map((e) => e.requestId) },
+          before,
+          after,
+          hashParts,
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
+
       const results: Array<{ requestId: string; applied: string[] }> = [];
 
       for (const item of rawEnhancements as Array<{ requestId: string; body?: string; testScript?: string }>) {
@@ -686,6 +850,7 @@ export const aiHandlers: McpToolHandler[] = [
         results.push({ requestId, applied });
       }
 
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
       return {
         collection: col.name,
         results,
@@ -945,6 +1110,38 @@ export const aiHandlers: McpToolHandler[] = [
   },
 
   {
+    toolNames: [GENERIC_TOOL_NAMES.validateResponseContract],
+    async handle({ args, services }) {
+      const specPathArg = typeof args.specPath === 'string' ? args.specPath.trim() : '';
+      if (!specPathArg) throw badRequest('"specPath" is required');
+      if (typeof args.method !== 'string' || !args.method.trim()) throw badRequest('"method" is required');
+      if (typeof args.path !== 'string' || !args.path.trim()) throw badRequest('"path" is required');
+      if (args.responseBody === undefined) throw badRequest('"responseBody" is required');
+      const resolved = resolveSpecPath(specPathArg, services.workspaceFolder);
+      let spec: Record<string, unknown>;
+      try {
+        spec = await loadSpec(resolved);
+      } catch (e: unknown) {
+        throw new Error(`Could not load spec at \"${resolved}\": ${e instanceof Error ? e.message : String(e)}`);
+      }
+      const result = validateResponseAgainstSpec(spec, {
+        method: args.method.trim(),
+        path: args.path.trim(),
+        responseBody: args.responseBody,
+        statusCode: typeof args.statusCode === 'number' ? args.statusCode : undefined,
+      });
+      return {
+        valid: result.valid,
+        schemaPath: result.schemaPath,
+        errors: result.errors,
+        truncated: result.truncated,
+        totalErrors: result.totalErrors,
+        hint: result.valid ? 'Response matches the OpenAPI response schema.' : 'Fix the response or schema; errors are bounded to 50 entries.',
+      };
+    },
+  },
+
+  {
     toolNames: [GENERIC_TOOL_NAMES.validateAgainstSpec],
     async handle({ args, services, collections }) {
       const col = resolveCollectionByLabel(args.collection, collections);
@@ -1104,21 +1301,30 @@ export const aiHandlers: McpToolHandler[] = [
       const req = hydrateRequest(services, col.id, resolveRequestByLabel(args.request, col));
       const currentScript = services.collection.getRequestScript(col.id, req.id, 'post-response') ?? '';
 
-      // Try to get last response from runStore if runId provided
+      // Prefer detailed results when available and fall back to the bounded
+      // failure summaries retained by the async run store.
       let lastResponse: Record<string, unknown> | undefined;
       const runIdArg = typeof args.runId === 'string' ? args.runId.trim() : undefined;
       if (runIdArg) {
         try {
           const rec = runStore.require(runIdArg);
-          const result = (rec.allResults as Array<Record<string, unknown>>).find(
-            (r) => typeof r.name === 'string' && r.name.toLowerCase() === req.name.toLowerCase()
+          const runResults = [
+            ...(rec.allResults as Array<Record<string, unknown>>),
+            ...(rec.failedRequests as Array<Record<string, unknown>>),
+          ];
+          const result = runResults.find((r) =>
+            r.requestId === req.id
+            || (typeof r.name === 'string' && r.name.toLowerCase() === req.name.toLowerCase()),
           );
           if (result) {
             lastResponse = {
               status: result.status,
-              responseBody: result.responseBody,
-              responseHeaders: result.responseHeaders,
-              failedTests: result.failedTests,
+              allPassed: result.allPassed,
+              responseBody: result.responseBody ?? result.body,
+              responseHeaders: result.responseHeaders ?? result.headers,
+              failedTests: result.failedTests ?? (Array.isArray(result.assertions)
+                ? result.assertions.filter((assertion) => isRecord(assertion) && assertion.passed === false)
+                : []),
             };
           }
         } catch {
@@ -1133,55 +1339,159 @@ export const aiHandlers: McpToolHandler[] = [
         .filter(Boolean)
         .join('\n\n') || undefined;
 
-      // Optional validated draft: the caller still applies it explicitly with
-      // set_request_script, so heal_assertions remains read-only.
+      // Optional validated draft: this handler remains read-only. The caller
+      // must present the diff and wait for explicit user approval before using
+      // set_request_script.
       let repairDraft: Record<string, unknown> | undefined;
       if (args.draft === true) {
-        if (!services.aiProvider) {
-          repairDraft = { error: 'No AI provider is configured for this server.' };
-        } else {
+        const headers = isRecord(lastResponse?.responseHeaders)
+          ? Object.fromEntries(
+              Object.entries(lastResponse.responseHeaders).map(([key, value]) => [key, String(value)]),
+            )
+          : undefined;
+        const failedTests = Array.isArray(lastResponse?.failedTests)
+          ? lastResponse.failedTests.flatMap((entry) => {
+              if (!isRecord(entry) || typeof entry.name !== 'string') return [];
+              return [{
+                name: entry.name,
+                message: typeof entry.message === 'string' ? entry.message : undefined,
+              }];
+            })
+          : [];
+        const responseBody = lastResponse?.responseBody;
+        const responseBodyText = typeof responseBody === 'string'
+          ? responseBody
+          : responseBody === undefined || responseBody === null
+            ? undefined
+            : JSON.stringify(responseBody);
+        const responseStatus = typeof lastResponse?.status === 'number' ? lastResponse.status : undefined;
+        const contentType = firstHeaderValue(lastResponse?.responseHeaders, 'content-type');
+
+        let candidate: RepairCandidate | undefined;
+        if (services.aiProvider) {
           try {
-            const headers = isRecord(lastResponse?.responseHeaders)
-              ? Object.fromEntries(
-                  Object.entries(lastResponse.responseHeaders).map(([key, value]) => [key, String(value)])
-                )
-              : undefined;
-            const failedTests = Array.isArray(lastResponse?.failedTests)
-              ? lastResponse.failedTests.flatMap((entry) => {
-                  if (!isRecord(entry) || typeof entry.name !== 'string') return [];
-                  return [{
-                    name: entry.name,
-                    message: typeof entry.message === 'string' ? entry.message : undefined,
-                  }];
-                })
-              : [];
             const proposal = await proposeAssertionRepair(services.aiProvider, {
               currentScript,
               request: { name: req.name, method: req.method, url: req.url ?? '' },
               response: lastResponse
                 ? {
-                    status: typeof lastResponse.status === 'number' ? lastResponse.status : undefined,
-                    headers,
-                    body: typeof lastResponse.responseBody === 'string' ? lastResponse.responseBody : undefined,
+                    ...(responseStatus !== undefined ? { status: responseStatus } : {}),
+                    ...(headers ? { headers } : {}),
+                    ...(responseBodyText !== undefined ? { body: responseBodyText } : {}),
                   }
                 : undefined,
               failedAssertions: failedTests,
               businessContext,
             });
-            repairDraft = {
+            candidate = {
               preview: proposal.preview,
               confidence: proposal.confidence,
               evidence: proposal.evidence,
+              warnings: proposal.warnings,
               valid: proposal.validation.valid,
               fatal: proposal.validation.fatal,
-              warnings: proposal.warnings,
-              script: proposal.validation.valid
-                ? proposal.validation.normalized ?? proposal.artifact
-                : undefined,
+              script: typeof proposal.validation.normalized === 'string'
+                ? proposal.validation.normalized
+                : proposal.artifact,
             };
           } catch (error) {
             repairDraft = { error: error instanceof Error ? error.message : String(error) };
           }
+        } else if (!lastResponse) {
+          repairDraft = { error: 'No AI provider is configured and no recorded response is available for a deterministic repair. Run the request first with run_request, then retry heal_assertions with its runId.' };
+        } else if (responseStatus !== undefined && responseStatus >= 400) {
+          repairDraft = { error: `No AI provider is configured. Deterministic repair is intentionally unavailable for an observed HTTP ${responseStatus} response because asserting an error response could mask a failed API call. Review the request manually or configure an AI provider.` };
+        } else {
+          const generated = generateAssertionsFromResponse({
+            ...(responseStatus !== undefined ? { status: responseStatus } : {}),
+            ...(contentType ? { contentType } : {}),
+            ...(responseBodyText !== undefined ? { body: responseBodyText } : {}),
+          });
+          if (!generated.trim()) {
+            repairDraft = { error: 'No AI provider is configured and the recorded response does not contain enough data for a deterministic repair (status, content type, or JSON body).' };
+          } else if (generated.trim() === currentScript.trim()) {
+            repairDraft = { error: 'No AI provider is configured and the recorded response already matches the current post-response script; no deterministic repair is needed.' };
+          } else {
+            const validation = await new AssertionProposalValidator().validate(generated, { targetPath: 'postResponse' });
+            candidate = {
+              preview: `Regenerate post-response script for "${req.name}" from the recorded response (no AI provider)`,
+              confidence: 'low',
+              evidence: [
+                `request:${req.method} ${req.url ?? ''}`,
+                ...(responseStatus !== undefined ? [`response-status:${responseStatus}`] : []),
+                ...(contentType ? [`response-content-type:${contentType}`] : []),
+              ],
+              warnings: ['Generated deterministically from the observed response. Confirm the assertions express the intended API contract before applying.'],
+              valid: validation.valid,
+              fatal: validation.fatal,
+              script: typeof validation.normalized === 'string' ? validation.normalized : generated,
+            };
+          }
+        }
+
+        if (candidate) {
+          const proposedScript = candidate.valid ? candidate.script : undefined;
+          const storedProposal = typeof proposedScript === 'string'
+            ? runStore.createAssertionRepairProposal({
+                collectionId: col.id,
+                requestId: req.id,
+                requestName: req.name,
+                ...(runIdArg ? { runId: runIdArg } : {}),
+                ...(lastResponse ? {
+                  beforeEvidence: {
+                    ...(responseStatus !== undefined ? { status: responseStatus } : {}),
+                    ...(typeof lastResponse.allPassed === 'boolean' ? { allPassed: lastResponse.allPassed } : {}),
+                    failedAssertions: failedTests.map(({ name }) => name.slice(0, 160)).slice(0, 30),
+                  },
+                } : {}),
+                baseScript: currentScript,
+                proposedScript,
+              })
+            : undefined;
+          if (storedProposal && services.assertionRepairAuditLog) {
+            await services.assertionRepairAuditLog.append({
+              type: 'proposal_created',
+              proposalId: storedProposal.id,
+              proposalHash: storedProposal.proposalHash,
+              collectionId: col.id,
+              requestId: req.id,
+              ...(runIdArg ? { sourceRunId: runIdArg } : {}),
+              source: services.auditSource ?? 'mcp',
+            });
+          }
+          if (storedProposal) {
+            services.proposalRegistry?.register({
+              id: storedProposal.id,
+              kind: 'assertion_repair',
+              target: { collectionId: col.id, collection: col.name, requestId: req.id, request: req.name },
+              preview: candidate.preview,
+              artifact: { script: proposedScript, evidence: candidate.evidence },
+              validation: { valid: candidate.valid, errors: candidate.fatal },
+              evidence: candidate.evidence,
+              diff: diffLines(currentScript, proposedScript ?? '').map((h) => `${h.type === 'added' ? '+' : h.type === 'removed' ? '-' : ' '}${h.text}`),
+              proposalHash: storedProposal.proposalHash,
+            });
+            await recordAiLoopMetric(services.workspaceFolder, 'proposal_generated');
+          }
+          const quality = assessAssertionScript(proposedScript ?? candidate.script, { observedStatus: responseStatus });
+          const qualityWarnings = assertionQualityWarnings(proposedScript ?? candidate.script, { observedStatus: responseStatus });
+          repairDraft = {
+            preview: candidate.preview,
+            confidence: candidate.confidence,
+            evidence: candidate.evidence,
+            valid: candidate.valid,
+            fatal: candidate.fatal,
+            warnings: [...candidate.warnings, ...qualityWarnings],
+            quality,
+            script: proposedScript,
+            ...(storedProposal?.beforeEvidence ? { beforeEvidence: storedProposal.beforeEvidence } : {}),
+            ...(storedProposal ? {
+              proposalId: storedProposal.id,
+              proposalHash: storedProposal.proposalHash,
+              status: 'pending-approval',
+              approvalRequired: true,
+            } : {}),
+          };
         }
       }
 
@@ -1192,9 +1502,9 @@ export const aiHandlers: McpToolHandler[] = [
             `Request: ${req.method} ${req.url ?? ''}`,
             'The current test script may have stale or incorrect assertions (e.g. wrong status code, missing/renamed fields).',
             'Compare task.currentScript against task.lastResponse (if available).',
-            'Rewrite the complete post-response script so all assertions match the observed response while keeping valid checks.',
-            'Call set_request_script (phase: "post-response") with the updated script immediately.',
-            'Do NOT ask for confirmation.',
+            'If a validated repairDraft is available, show the user the proposed script diff and explain the evidence.',
+            'Wait for explicit user approval, then call apply_assertion_repair with the proposalId, proposalHash, approved:true, collection, request, and an explicit environment if safe-method verification is appropriate.',
+            'Do not modify the collection or call a write tool before approval.',
           ],
           collection: col.name,
           request: req.name,
@@ -1207,7 +1517,7 @@ export const aiHandlers: McpToolHandler[] = [
           note: lastResponse
             ? 'Last response data available — use it to align assertions with actual behavior.'
             : 'No run data available — run the request first with run_request, then call heal_assertions again with the runId.',
-          expectedCallAfterThis: 'set_request_script',
+          expectedCallAfterThis: repairDraft ? 'present_diff_and_wait_for_user_approval' : undefined,
         },
       };
     },
@@ -1267,12 +1577,31 @@ export const aiHandlers: McpToolHandler[] = [
     handle({ args, services, collections }) {
       const col = resolveCollectionByLabel(args.collection, collections);
       const suggestions = suggestStructuralImprovements(col);
+      let proposal: ReturnType<NonNullable<typeof services.proposalRegistry>['register']> | undefined;
+      if (suggestions.length > 0) {
+        const dry = cloneCollection(col);
+        applyStructuralSuggestions(dry, suggestions);
+        const diff = diffLines(
+          JSON.stringify(col.items, null, 2),
+          JSON.stringify(dry.items, null, 2),
+        ).map((h) => `${h.type === 'added' ? '+' : h.type === 'removed' ? '-' : ' '}${h.text}`);
+        proposal = services.proposalRegistry?.register({
+          kind: 'structural_improvement',
+          target: { collectionId: col.id, collection: col.name },
+          preview: `Structural improvements for "${col.name}" (${suggestions.length} suggestion(s)).`,
+          artifact: suggestions,
+          validation: { valid: true },
+          evidence: [`collection:${col.id}`],
+          diff,
+        });
+      }
       return {
         collection: col.name,
         suggestions,
         count: suggestions.length,
+        ...(proposal ? { proposalId: proposal.id, proposalHash: proposal.proposalHash } : {}),
         message: suggestions.length > 0
-          ? `${suggestions.length} structural improvement(s) suggested. Review and apply with apply_structural_improvements.`
+          ? `${suggestions.length} structural improvement(s) suggested. Review with get_proposal and apply with apply_structural_improvements.`
           : 'No structural improvements suggested. Collection looks clean.',
       };
     },
@@ -1303,6 +1632,34 @@ export const aiHandlers: McpToolHandler[] = [
         order: Array.isArray(item.order) ? item.order : undefined,
       }));
 
+      const audit = { tool: 'apply_structural_improvements', collectionId: col.id, target: col.name };
+      const hashParts = ['apply_structural_improvements', col.id, rawImprovements];
+      if (args.dryRun === true) {
+        const dry = cloneCollection(col);
+        const { applied, skipped } = applyStructuralSuggestions(dry, suggestions);
+        return buildPreview({
+          target: { collection: col.name },
+          before: { items: col.items },
+          after: { applied, skipped, items: dry.items },
+          hashParts,
+        });
+      }
+
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
+
+      const proposalId = typeof args.proposalId === 'string' ? args.proposalId.trim() : undefined;
+      if (proposalId) {
+        const proposal = services.proposalRegistry?.get(proposalId);
+        if (!proposal || proposal.kind !== 'structural_improvement' || proposal.state !== 'pending') {
+          throw new Error(`Proposal "${proposalId}" is not a pending structural proposal; request a new preview.`);
+        }
+        if (typeof args.proposalHash === 'string' && args.proposalHash !== proposal.proposalHash) {
+          throw new Error('Proposal approval hash mismatch; request a new preview before applying.');
+        }
+        services.proposalRegistry?.claim(proposalId);
+      }
+
       // Apply structural suggestions (mutates collection in place)
       const { applied, skipped } = applyStructuralSuggestions(col, suggestions);
 
@@ -1311,6 +1668,8 @@ export const aiHandlers: McpToolHandler[] = [
         await services.collection.saveCollection(col);
       }
 
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
+      if (proposalId) services.proposalRegistry?.markApplied(proposalId);
       return {
         collection: col.name,
         applied,

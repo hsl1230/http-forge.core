@@ -3,13 +3,20 @@
  */
 
 import { GENERIC_TOOL_NAMES } from '../mcp-tool-schemas';
-import type { CollectionFolderItem } from '../../types/collection';
-import { enumerateFolders, flattenRequests } from './helpers';
+import { withMcpResultEnvelope } from '../mcp-result-envelope';
+import type { CollectionFolderItem, CollectionRequestItem } from '../../types/collection';
+import { validateJavaScript } from '../../infrastructure/ai/proposals/validators';
+import { enumerateFolders, flattenRequests, hydrateRequest, badRequest } from './helpers';
+import { McpToolError } from '../mcp-errors';
+import { resolveCollectionByLabel, resolveRequestByLabel } from './helpers';
 import {
-  badRequest,
-  resolveCollectionByLabel,
-  resolveRequestByLabel,
-} from './helpers';
+  assertPreviewFresh,
+  buildDeletePreview,
+  buildPreview,
+  previewHashOf,
+  recordAppliedMutation,
+  validationFromErrors,
+} from './mutation-preview';
 import type { McpToolHandler } from './types';
 
 export const requestHandlers: McpToolHandler[] = [
@@ -68,18 +75,68 @@ export const requestHandlers: McpToolHandler[] = [
       }
       if (typeof args.body === 'string') updates.body = { type: 'raw', format: 'json', content: args.body };
       if (typeof args.description === 'string') updates.description = args.description;
+      const dryRun = args.dryRun === true;
+      const target = { collection: col.name, request: req.name };
+
+      if (dryRun) {
+        const detail = hydrateRequest(services, col.id, req);
+        const before: Record<string, unknown> = {};
+        const after: Record<string, unknown> = {};
+        for (const key of Object.keys(updates) as Array<keyof typeof updates>) {
+          before[key] = (detail as unknown as Record<string, unknown>)[key];
+          after[key] = updates[key];
+        }
+        return withMcpResultEnvelope(buildPreview({
+          target,
+          before,
+          after,
+          hashParts: ['update_request', col.id, req.id, updates],
+        }), {
+          summary: `Preview only: update_request would change request "${req.name}". No changes were written.`,
+          artifacts: [],
+          warnings: [],
+          truncated: false,
+          nextActions: [],
+        });
+      }
+
+      const previewHash = previewHashOf(['update_request', col.id, req.id, updates]);
+      await assertPreviewFresh(args, previewHash, services, { tool: 'update_request', collectionId: col.id, requestId: req.id, target: req.name });
       await services.collection.updateRequest(col.id, req.id, updates);
-      return { updated: true, request: req.name };
+      await recordAppliedMutation(services, { tool: 'update_request', collectionId: col.id, requestId: req.id, target: req.name }, previewHash, typeof args.previewHash === 'string' && args.previewHash === previewHash);
+      return withMcpResultEnvelope({ updated: true, request: req.name }, {
+        summary: `Updated request "${req.name}".`,
+        artifacts: [],
+        warnings: [],
+        truncated: false,
+        nextActions: [],
+      });
     },
   },
 
   {
     toolNames: [GENERIC_TOOL_NAMES.deleteRequest],
     async handle({ args, services, collections }) {
-      if (args.confirm !== true) throw badRequest('"confirm" must be true to delete a request');
       const col = resolveCollectionByLabel(args.collection, collections);
       const req = resolveRequestByLabel(args.request, col);
+      const target = { collection: col.name, request: req.name };
+      const previewHash = previewHashOf(['delete_request', col.id, req.id, req.name]);
+      const audit = { tool: 'delete_request', collectionId: col.id, requestId: req.id, target: req.name };
+
+      if (args.dryRun === true) {
+        return buildDeletePreview({
+          target,
+          removed: { id: req.id, name: req.name, method: req.method, url: req.url },
+          hashParts: ['delete_request', col.id, req.id, req.name],
+        });
+      }
+      if (args.confirm !== true) throw badRequest('"confirm" must be true to delete a request');
+      if (typeof args.previewHash !== 'string' || !args.previewHash.trim()) {
+        throw new McpToolError('NEEDS_APPROVAL', 'Preview hash is required to delete a request. Run delete_request with dryRun:true first and pass the returned previewHash.');
+      }
+      await assertPreviewFresh(args, previewHash, services, audit);
       await services.collection.deleteRequest(col.id, req.id);
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
       return { deleted: true, request: req.name };
     },
   },
@@ -104,8 +161,32 @@ export const requestHandlers: McpToolHandler[] = [
       const phase = args.phase as 'pre-request' | 'post-response';
       if (phase !== 'pre-request' && phase !== 'post-response') throw badRequest('"phase" must be "pre-request" or "post-response"');
       if (typeof args.script !== 'string') throw badRequest('"script" is required');
+      const current = services.collection.getRequestScript(col.id, req.id, phase) ?? '';
+      const validation = validationFromErrors(validateJavaScript(args.script, `script.${phase}`));
+      const hashParts = ['set_request_script', col.id, req.id, phase, current, args.script];
+      const target = { collection: col.name, request: req.name, phase };
+      const audit = { tool: 'set_request_script', collectionId: col.id, requestId: req.id, target: `${req.name}:${phase}` };
+
+      if (args.dryRun === true) {
+        return buildPreview({
+          target,
+          before: current,
+          after: args.script,
+          hashParts,
+          validation,
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
       await services.collection.setRequestScript(col.id, req.id, phase, args.script);
-      return { updated: true, collection: col.name, request: req.name, phase };
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
+      return {
+        updated: true,
+        collection: col.name,
+        request: req.name,
+        phase,
+        ...(validation.errors.length > 0 ? { validation } : {}),
+      };
     },
   },
 
@@ -131,7 +212,35 @@ export const requestHandlers: McpToolHandler[] = [
         const item = allItems.find((i) => i.id === nameOrId || i.name === nameOrId);
         return item?.id ?? nameOrId;
       });
+      const audit = { tool: 'reorder_collection_items', collectionId: col.id, target: parentId ?? col.name };
+      const hashParts = ['reorder_collection_items', col.id, parentId, resolvedIds];
+      const beforeOrder = allItems.map((i) => ({ id: i.id, name: i.name }));
+      const orderedIds = [
+        ...resolvedIds.filter((id) => allItems.some((i) => i.id === id)),
+        ...allItems.filter((i) => !resolvedIds.includes(i.id)).map((i) => i.id),
+      ];
+      const afterOrder = orderedIds.map((id) => {
+        const item = allItems.find((i) => i.id === id);
+        return { id, name: item?.name };
+      });
+      if (args.dryRun === true) {
+        return withMcpResultEnvelope(buildPreview({
+          target: { collection: col.name, folder: args.folder ?? null },
+          before: { order: beforeOrder },
+          after: { order: afterOrder },
+          hashParts,
+        }), {
+          summary: `Preview only: reorder_collection_items would change the order in "${col.name}". No changes were written.`,
+          artifacts: [],
+          warnings: [],
+          truncated: false,
+          nextActions: [],
+        });
+      }
+      const previewHash = previewHashOf(hashParts);
+      await assertPreviewFresh(args, previewHash, services, audit);
       await services.collection.reorderItems(col.id, parentId, resolvedIds);
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
       return { reordered: true, collection: col.name, order: args.order };
     },
   },

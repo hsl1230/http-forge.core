@@ -26,7 +26,12 @@ export const runStatusHandlers: McpToolHandler[] = [
     handle({ args, runStore }) {
       const rec = runStore.require(args.runId);
       if (rec.status === 'running') {
-        return { runId: rec.id, status: 'running', progress: rec.progress };
+        return {
+          runId: rec.id,
+          status: 'running',
+          progress: rec.progress,
+          nextActions: [{ tool: GENERIC_TOOL_NAMES.getRunStatus, args: { runId: rec.id }, why: 'Poll until the run completes.' }],
+        };
       }
       const hasFailed = (rec.summary.failed ?? 0) > 0 || rec.summary.allPassed === false;
       const noAssertExamples = rec.noAssertionExamples ?? [];
@@ -49,13 +54,16 @@ export const runStatusHandlers: McpToolHandler[] = [
         ...(rec.reportPath ? { report: { uri: `file://${rec.reportPath}` } } : {}),
         ...(hasFailed ? { failedRequests: (applyMcpBodyTruncation({ failedRequests: rec.failedRequests }, []) as Record<string, unknown>).failedRequests } : {}),
         ...(hasFailed ? {
+          nextActions: [{
+            tool: GENERIC_TOOL_NAMES.diagnoseRun,
+            args: { runId: rec.id, offset: 0, limit: 50 },
+            why: 'Get deterministic failure classifications and bounded evidence.',
+          }],
+        } : {}),
+        ...(hasFailed ? {
           _nextStep:
-            `REQUIRED ACTION: ${rec.summary.failed} request(s) failed. ` +
-            `The failedRequests array above contains the full details (method, url, requestBody, ` +
-            `requestHeaders, status, responseBody, failedTests). ` +
-            `Immediately analyze each failed request and provide: ` +
-            `(1) root cause, (2) specific fix, (3) corrected pm.test() assertions if relevant. ` +
-            `Do NOT wait for the user to ask — diagnose now.`,
+            `${rec.summary.failed} request(s) failed. Use diagnose_run for bounded classifications ` +
+            `and evidence, then offer relevant fixes and assertion suggestions.`,
         } : {}),
         ...(noAssertSuggestion ? { _suggestions: [noAssertSuggestion] } : {}),
       };
@@ -72,18 +80,34 @@ export const runStatusHandlers: McpToolHandler[] = [
           status: 'running',
           progress: rec.progress,
           failedSoFar: rec.failedRequests.length,
+          nextActions: [{ tool: GENERIC_TOOL_NAMES.getRunStatus, args: { runId: rec.id }, why: 'Poll until the run completes.' }],
         };
       }
       const offset = typeof args.offset === 'number' ? Math.max(0, args.offset) : 0;
       const limit =
         typeof args.limit === 'number' ? Math.min(100, Math.max(1, args.limit)) : 20;
+      const failedRequests = rec.failedRequests.slice(offset, offset + limit);
+      const hasMore = offset + failedRequests.length < rec.failedRequests.length;
       return {
         runId: rec.id,
         status: rec.status,
         totalFailed: rec.failedRequests.length,
         offset,
         limit,
-        failedRequests: rec.failedRequests.slice(offset, offset + limit),
+        failedRequests,
+        ...(hasMore ? {
+          nextActions: [{
+            tool: GENERIC_TOOL_NAMES.getFailedRequests,
+            args: { runId: rec.id, offset: offset + failedRequests.length, limit },
+            why: 'Fetch the next page of failed requests.',
+          }],
+        } : rec.failedRequests.length > 0 ? {
+          nextActions: [{
+            tool: GENERIC_TOOL_NAMES.diagnoseRun,
+            args: { runId: rec.id, offset: 0, limit: 50 },
+            why: 'Classify the run failures and inspect their bounded evidence.',
+          }],
+        } : {}),
       };
     },
   },

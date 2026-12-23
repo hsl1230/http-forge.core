@@ -259,7 +259,8 @@ These tools use the **calling AI as the analysis engine** — no API keys requir
 | `ai_analyze_coverage` | Returns coverage gaps + instructions; AI calls `ai_enhance_collection` for unasserted requests and `generate_scenarios` for untested operations. |
 | `generate_request_from_intent` | Takes a plain-English intent; AI calls `create_request` + `set_request_script` in one shot. |
 | `generate_scenarios` | Returns request list + instructions; AI creates negative/edge-case variants (400/401/403/404/boundary) per request. Self-continues. |
-| `heal_assertions` | Returns current script + last run response; AI rewrites stale assertions and calls `set_request_script`. |
+| `heal_assertions` | Returns current script + last run evidence and may create a validated, approval-bound repair proposal. It never writes. |
+| `apply_assertion_repair` | Applies the exact proposal only after explicit user approval; verifies only safe HTTP methods in an explicitly selected environment. |
 | `generate_iteration_data` | Returns request schema + instructions; AI produces N varied test rows as a JSON array. |
 
 ### Data tools (read → you analyze → write)

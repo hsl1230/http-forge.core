@@ -1437,7 +1437,7 @@ The complete `GENERIC_TOOL_NAMES` map now includes 5 tiers:
 Tier 1 — Inspection & execution (original)
   list_collections, list_folders, list_requests, search_requests,
   get_environment, set_variable,
-  get_run_status, get_run_summary, get_failed_requests, get_request_result, cancel_run,
+  get_run_status, get_run_summary, get_failed_requests, get_request_result, diagnose_run, cancel_run,
   run_request, run_folder, run_collection, run_suite
 
 Tier 2 — Collection & suite management (added in v0.5)
@@ -1475,8 +1475,190 @@ Tier 5 — Agentic AI + gap-closure (added v0.6)
   list_skills, get_skill,
   analyze_coverage, ai_analyze_coverage,
   generate_request_from_intent, validate_against_spec,
-  generate_scenarios, heal_assertions, generate_iteration_data
+  generate_scenarios, heal_assertions, apply_assertion_repair, generate_iteration_data
 ```
+
+## Shared result envelope (B-01)
+
+Both MCP servers (the core runtime and the VS Code extension) dispatch the same
+handlers and therefore use the single shared helper in
+`src/runtime/mcp-result-envelope.ts`:
+
+- `createMcpResultEnvelope({ summary, data, ... })` — for tools that are
+  envelope-first (no legacy top-level fields). Used by `diagnose_run`,
+  `compare_runs`, and `apply_assertion_repair`.
+- `withMcpResultEnvelope(payload, { summary, ... })` — additive migration for
+  existing tools. It keeps the tool's legacy top-level fields and adds:
+
+  ```json
+  {
+    "status": "success",
+    "summary": "human-readable operation summary",
+    "data": { "...": "the complete legacy payload" },
+    "artifacts": [],
+    "warnings": [],
+    "truncated": false,
+    "nextActions": []
+  }
+  ```
+
+Every envelope has these keys, with `status` limited to `success`, `running`
+or `error` and **describing the tool operation**, not the domain outcome. A
+successful diagnosis of a failed run is `status: "success"`; the run's own
+state remains in `data.runStatus` / `data.status`. `nextActions` entries are
+`{ tool, args, why }`.
+
+First covered tools: `list_collections` and `get_request` (read),
+`run_request` (run), and `update_request` including its `dryRun` preview
+(mutation). Existing field names stay available at the top level. If a legacy
+field collides with a reserved envelope key (`status`, `summary`, `data`,
+`artifacts`, `warnings`, `truncated`, `nextActions`), the envelope value wins
+at the top level and the original legacy value remains in `data` — for
+example `run_request`'s HTTP status is `data.status`. No legacy field is
+removed from the payload.
+
+Migration guidance: prefer `withMcpResultEnvelope` for tools that already have
+stable result shapes; keep the legacy fields until a major-version migration.
+New tools may use `createMcpResultEnvelope` directly. `diagnose_run`'s
+`nextActions`/`truncated` follow-up behavior remains the model for paged
+results.
+
+### Mutation previews (`dryRun` / `previewHash`)
+
+Mutating generic tools accept `dryRun: true` to compute the proposed change
+without writing anything, and `previewHash` to bind a later apply to that exact
+preview:
+
+- Preview responses include `preview: true`, `dryRun: true`, `target`, a
+  structured line `diff`, the SHA-256 `previewHash`, optional `validation`, and
+  a `hint`. Delete previews additionally set `requiresConfirmation: true`.
+  Previews are read-only: they never call collection/suite/environment write
+  methods, never persist, and are not written to the audit log.
+- Applying without `dryRun` is an explicit write. If `previewHash` is omitted,
+  the call still applies for backward compatibility and the audit event records
+  `boundToPreview: false`. If it matches the current computed hash, the audit
+  event records `boundToPreview: true`. If the target or proposal changed so
+  the hash no longer matches, the call fails with `NEEDS_APPROVAL` and records
+  `apply_rejected` with `reason: "stale-preview"`; request a new preview.
+- Deletes continue to require `confirm: true`; a preview never deletes.
+- Audit events are appended as metadata-only JSONL to
+  `.http-forge/audit/mutations.jsonl` (tool, target/identifiers, hash,
+  `boundToPreview` or rejection reason, timestamp) — never request bodies or
+  environment values. Both the core runtime and the VS Code MCP executor wire
+  the same `FileMcpMutationAuditLog`.
+- Safety annotations are unchanged: deletes keep `destructiveHint: true`, and
+  previewable tools advertise the uniform `dryRun`/`previewHash` inputs added
+  by `withMutationPreviewSchema`.
+
+Covered tools include request updates/deletes/script writes/reorder,
+collection rename/delete/folder delete, suite config/node/request
+create/update/remove/move/reorder/duplicate/delete, environment
+create/delete/variable set/unset/global set, `apply_env_vars`,
+`apply_request_enhancements`, and `apply_structural_improvements`.
+
+### Output budgets, detail, schemas and profiles (B-02/B-03/B-07)
+
+- Every generic MCP result passes through the shared dispatcher boundary:
+  C-01 redaction, optional `detail: "summary"` projection (heavy bodies/headers/
+  result lists become compact omitted markers with `truncated: true`), then the
+  byte budget (`MCP_DEFAULT_MAX_OUTPUT_BYTES`, 64 KiB). Oversized results are
+  copied, explicitly marked `truncated` with a warning, and never silently clipped.
+- All generic tools and flat-mode run tools advertise an `outputSchema` on
+  structured-output revisions. Precise schemas exist for the diagnosis/run
+  tools (`diagnose_run`, `compare_runs`, `run_request`, `run_folder`,
+  `run_collection`, `run_suite`, `get_run_status`, `get_run_summary`,
+  `get_failed_requests`) and representative pure JSON/management tools
+  (`list_collections`, `list_folders`, `list_requests`, `search_requests`,
+  `get_request`, `get_environment`, `list_environments`,
+  `get_environment_variables`, `set_variable`, `get_globals`, `list_suites`,
+  `get_suite`, `get_request_script`, `list_proposals`, `get_proposal`,
+  `get_run_baseline`, `list_run_history`); the generic object schema remains the
+  fallback. `getMcpOutputSchema`/`validateMcpOutput` live in
+  `runtime/mcp-output-schemas.ts`.
+- On structured-output revisions `structuredContent` is deduplicated via
+  `toMcpStructuredContent` (`runtime/mcp-result-envelope.ts`). Envelope results
+  emit only the canonical `{status, summary, data, artifacts, warnings,
+  truncated, nextActions}` keys because the full legacy payload is already under
+  `data`; the text fallback carries the same deduplicated JSON on these
+  revisions. Legacy revisions keep the original text JSON with its legacy
+  top-level fields. Flat results are emitted unchanged. Both HTTP adapters use
+  this same helper.
+- `mcp.toolProfile` selects `full` (default), `read-only` (annotation-derived;
+  never exposes writers), `execution`, `diagnose`, `maintain` or `author`.
+  Existing `toolMode` behavior is unchanged.
+- Read/run/result tools accept optional `detail: "summary" | "full"`; existing
+  `include` behavior is preserved.
+
+### Prompts and resources (B-08)
+
+New guided prompts: `diagnose-and-repair`, `drift-maintenance`,
+`assertion-quality`, `run-review`. Resources use the stable `http-forge://`
+scheme: `collections/<id>`, `suites/<id>`, `runs/latest`, `runs/<id>` and
+`docs/agent-guide`. Resource payloads are redacted and byte-bounded; both MCP
+servers advertise `resources` and implement `resources/list` / `resources/read`.
+
+### Baselines, history and contract validation (D-02/D-03/D-04)
+
+- `get_run_baseline({ suite, runId?, baselineRunId? })` resolves an explicit
+  baseline or infers the latest compatible green run (same environment/target/
+  iterations/stopOnError/delay). `compare_runs` uses the inferred baseline when
+  omitted and reports `missing`/`incomparable` reasons; `diagnose_run` accepts an
+  optional `baselineRunId` and includes baseline metadata.
+- `list_run_history({ suite, limit?, offset? })` returns recent runs with status,
+  environment, baseline eligibility, `lastGreenRunId` and flaky evidence.
+  Flakiness requires at least three comparable runs with alternating outcomes;
+  two-run changes or configuration changes are not labeled flaky.
+- `validate_response_contract({ specPath, method, path, responseBody, statusCode? })`
+  validates a response against an OpenAPI success schema using the existing
+  JSON-schema validator. Errors include schema paths and are bounded to 50.
+  CLI: `http-forge validate-response --spec ... --method ... --path ... --body/--body-file ...`.
+
+### Cascades and shared proposals (A-07/C-04)
+
+- `diagnose_run` now also returns additive `cascadeGroups` when a suite's request
+  order and `{{variable}}` references identify a failed upstream producer. Each
+  group names the root cause, confidence, dependency evidence and member
+  references; ambiguous producers are left ungrouped and original flat failures
+  remain returned. The suite-results diagnosis panel renders expandable groups
+  linking back to the original request results.
+- `list_proposals`, `get_proposal` and `reject_proposal` expose the shared
+  in-memory proposal registry. Assertion-repair proposals (from `heal_assertions`)
+  and structural-improvement proposals (from `suggest_structural_improvements`)
+  can be listed and previewed with diff metadata; `apply_structural_improvements`
+  accepts optional `proposalId`/`proposalHash` and rejects a mismatched hash.
+  Rejections and applies update explicit state and metadata audit events.
+
+### `diagnose_run`
+
+Call `diagnose_run({ runId })` after an async run completes to get a deterministic
+diagnosis without requiring an AI provider. The result preserves per-request
+`diagnoses` and adds `clusters`, grouped by category and reason code. Each
+cluster includes a conservative confidence, failure count, affected request
+iterations, evidence IDs, and a suggested next action. Clusters are ordered by
+failure count, then category and reason code. Evidence IDs point to the bounded
+`evidence` page in the same result; when the page is truncated, `nextActions`
+points to `get_failed_requests` for the remaining failures. Clustering groups
+matching signals; it does not infer causal relationships between different
+failure categories. By default no AI call is made. Set `includeNarrative: true`
+to request a best-effort AI summary; only bounded category, confidence, reason
+code, and count fields are sent to the configured provider. The result is
+additive, size-limited, and advisory. Provider errors or invalid output leave
+the deterministic diagnosis intact and add a warning.
+
+`heal_assertions` is read-only. With `draft:true`, a valid repair returns a
+one-hour `proposalId` and `proposalHash`, bound to the exact current script,
+target request, and proposed script. Show the script diff and evidence, then
+wait for explicit user approval before calling `apply_assertion_repair` with
+those exact identifiers and `approved:true`. In VS Code, the host then opens a
+modal showing the proposal identity, target, current script, and proposed
+script; the write is blocked unless the user accepts that modal. Hosts without
+a trusted approval callback cannot apply repairs. A changed current script or
+proposal hash is rejected. Verification runs only `GET`, `HEAD`, or `OPTIONS`
+requests and requires an explicit environment; all other cases are reported as
+inconclusive without a network request.
+The apply result and in-memory proposal record include a before/after snapshot
+(source run status and failed assertions; verification status, response status,
+and assertion outcomes). Response bodies and assertion messages are omitted.
 
 > `suggest_structural_improvements` emits actionable suggestions (`rename`, `duplicate`,
 > `merge`, `move`, `reorder`, `remove`) and `apply_structural_improvements` applies them,

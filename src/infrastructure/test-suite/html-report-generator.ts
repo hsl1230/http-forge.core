@@ -279,11 +279,11 @@ export class HtmlReportGenerator {
         let datePart = 'unknown';
         try {
             const d = new Date(manifest.startTime);
-            const yyyy = d.getFullYear();
-            const MM = String(d.getMonth() + 1).padStart(2, '0');
-            const dd = String(d.getDate()).padStart(2, '0');
-            const HH = String(d.getHours()).padStart(2, '0');
-            const mm = String(d.getMinutes()).padStart(2, '0');
+            const yyyy = d.getUTCFullYear();
+            const MM = String(d.getUTCMonth() + 1).padStart(2, '0');
+            const dd = String(d.getUTCDate()).padStart(2, '0');
+            const HH = String(d.getUTCHours()).padStart(2, '0');
+            const mm = String(d.getUTCMinutes()).padStart(2, '0');
             datePart = `${yyyy}-${MM}-${dd}-${HH}-${mm}`;
         } catch { /* keep 'unknown' */ }
         return `report-${env}-${datePart}.html`;

@@ -8,12 +8,15 @@
 import type { Collection, CollectionFolderItem, CollectionItem, CollectionRequestItem } from '../../types/collection';
 import { decodeFolderPath, enumerateFolders, flattenRequests, normalizeFolderInput } from '../mcp-collection-utils';
 import type { McpDispatchServices } from './types';
+import type { McpRunRecord, McpRunStore } from '../mcp-run-store';
+import { GENERIC_TOOL_NAMES } from '../mcp-tool-names';
+import { McpToolError } from '../mcp-errors';
 
 export { decodeFolderPath, enumerateFolders, flattenRequests, normalizeFolderInput } from '../mcp-collection-utils';
 
 /** Build a "Bad request" error used across all tool handlers. */
 export function badRequest(msg: string): Error {
-  return new Error(`Bad request: ${msg}`);
+  return new McpToolError('VALIDATION', `Bad request: ${msg}`);
 }
 
 /** Resolve a collection by id, exact name, case-insensitive name, or substring. */
@@ -183,4 +186,67 @@ export function applyMcpBodyTruncation(result: unknown, include: string[]): unkn
   }
 
   return changed ? out : result;
+}
+
+export const MCP_MAX_WAIT_MS = 10_000;
+
+/** Wait for a stored async run for at most the already-capped duration. */
+export async function waitForMcpRun(
+  runStore: McpRunStore,
+  runId: string,
+  waitMs: number,
+): Promise<McpRunRecord> {
+  const deadline = Date.now() + waitMs;
+  let record = runStore.require(runId);
+  while (record.status === 'running' && Date.now() < deadline) {
+    await new Promise<void>((resolve) => setTimeout(resolve, Math.min(25, deadline - Date.now())));
+    record = runStore.require(runId);
+  }
+  return record;
+}
+
+export function completedMcpRunResult(record: McpRunRecord, waitMs: number): Record<string, unknown> {
+  if (record.status === 'running') {
+    return {
+      runId: record.id,
+      status: 'running',
+      suiteName: record.suiteName,
+      progress: record.progress,
+      waitMs,
+      timedOut: true,
+      nextActions: [{
+        tool: GENERIC_TOOL_NAMES.getRunStatus,
+        args: { runId: record.id },
+        why: 'The run exceeded waitMs; poll its status or fetch the summary when it completes.',
+      }],
+    };
+  }
+  const shownFailures = record.failedRequests.slice(0, 50);
+  const failuresTruncated = record.failedRequests.length > shownFailures.length;
+  return {
+    runId: record.id,
+    status: record.status,
+    suiteName: record.suiteName,
+    summary: record.summary,
+    ...(record.error ? { error: record.error } : {}),
+    ...(shownFailures.length > 0 ? { failedRequests: shownFailures } : {}),
+    ...(record.reportPath ? { report: { uri: `file://${record.reportPath}` } } : {}),
+    waitMs,
+    timedOut: false,
+    truncated: failuresTruncated,
+    failurePage: {
+      shown: shownFailures.length,
+      total: record.failedRequests.length,
+      truncated: failuresTruncated,
+    },
+    ...(record.failedRequests.length > 0 ? {
+      nextActions: [{
+        tool: GENERIC_TOOL_NAMES.diagnoseRun,
+        args: { runId: record.id, offset: 0, limit: 50 },
+        why: failuresTruncated
+          ? 'Diagnose the first bounded page of failures; the diagnosis result provides the next page action.'
+          : 'Classify and inspect the completed run failures.',
+      }],
+    } : {}),
+  };
 }

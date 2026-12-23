@@ -33,7 +33,8 @@ const SENSITIVE_HEADERS: RegExp = /^(authorization|proxy-authorization|www-authe
  * Field/variable/param names that indicate sensitive values (case-insensitive).
  * Matches any field name containing these keywords anywhere in the name.
  */
-const SENSITIVE_FIELD_PATTERN: RegExp = /(password|passwd|pwd|token|cookie|secret|credential|api[_\-]?key|apikey|access[_\-]?token|refresh[_\-]?token|client[_\-]?secret|private[_\-]?key|auth[_\-]?code|bearer|session[_\-]?id|jwt)/i;
+const SENSITIVE_NAME_SOURCE = 'password|passwd|pwd|token|cookie|secret|credential|api[_\\-]?key|apikey|access[_\\-]?token|refresh[_\\-]?token|client[_\\-]?secret|private[_\\-]?key|auth[_\\-]?code|bearer|session[_\\-]?id|jwt';
+const SENSITIVE_FIELD_PATTERN: RegExp = new RegExp(`(?:${SENSITIVE_NAME_SOURCE})`, 'i');
 
 /**
  * Redact values from a headers object.
@@ -835,4 +836,53 @@ function replaceInObject(obj: any, field: string, dotPath: string, oldValue: str
 /** Escape special regex characters in a string. */
 function escapeRegex(str: string): string {
     return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Redact sensitive values from arbitrary prompt/log text. This is the shared
+ * projection for text that is already flattened (headers, JSON snippets,
+ * workspace docs, history summaries) where the typed redactBody/redactHeaders
+ * helpers cannot be applied directly. It reuses the same field-name/semantic
+ * patterns and optionally removes exact resolved secret values.
+ */
+export function redactSensitiveText(text: string, secretValues: readonly string[] = []): string {
+    if (!text) return text;
+    let result = text;
+
+    // Header lines: Authorization/Cookie/Set-Cookie values.
+    result = result.replace(
+        /(^|\n)((?:authorization|proxy-authorization|cookie|set-cookie)\s*:\s*)([^\r\n"]+)/gi,
+        '$1$2***',
+    );
+
+    // Bearer tokens anywhere.
+    result = result.replace(/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer ***');
+
+    // Sensitive URL query parameters.
+    result = result.replace(
+        new RegExp(`([?&](?:${SENSITIVE_NAME_SOURCE})=)[^&#\\s"'\\\\]*`, 'gi'),
+        '$1***',
+    );
+
+    // Sensitive form-encoded fields.
+    result = result.replace(
+        new RegExp(`\\b(?:${SENSITIVE_NAME_SOURCE})=[^&\\s"']+`, 'gi'),
+        (match) => `${match.slice(0, match.indexOf('=') + 1)}***`,
+    );
+
+    // Sensitive JSON string/primitive values (keeps the surrounding JSON shape).
+    result = result.replace(
+        /("(?:[^"\\]|\\.)*")(\s*:\s*)("[^"]*"|[^,\s}\]]+)/g,
+        (match, rawKey: string, colon: string) => (
+            SENSITIVE_FIELD_PATTERN.test(rawKey) ? `${rawKey}${colon}"***"` : match
+        ),
+    );
+
+    // Plain key/value text in logs, docs, or script snippets.
+    result = result.replace(
+        new RegExp(`(\\b(?:${SENSITIVE_NAME_SOURCE})\\b\\s*:\\s*)(?:"[^"]*"|'[^']*'|[^\\s,;"'\\\\]+)`, 'gi'),
+        '$1***',
+    );
+
+    return redactSecretValuesDeep(result, secretValues);
 }

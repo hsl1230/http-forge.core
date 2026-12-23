@@ -160,8 +160,12 @@ describe('mcp qa_api handler', () => {
 
         const drilldown = buildMcpToolList([], [], { ...base, toolMode: 'drilldown' }, ws);
         expect(drilldown.some((t) => t.name === 'qa_api')).toBe(true);
+        expect(drilldown.some((t) => t.name === 'diagnose_run')).toBe(true);
+        expect(drilldown.some((t) => t.name === 'apply_assertion_repair')).toBe(true);
 
         const executionOnly = buildMcpToolList([], [], { ...base, toolMode: 'execution-only' }, ws);
         expect(executionOnly.some((t) => t.name === 'qa_api')).toBe(false);
+        expect(executionOnly.some((t) => t.name === 'diagnose_run')).toBe(true);
+        expect(executionOnly.some((t) => t.name === 'apply_assertion_repair')).toBe(false);
     });
 });

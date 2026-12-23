@@ -13,6 +13,8 @@ import type { Collection, CollectionItem } from '../../types/collection';
 import type { RequestBody } from '../../types/types';
 import type { IAiProvider } from '../ai/ai-provider';
 import { extractJsonFromLlm, withAiRetry } from '../ai/ai-utils';
+import { UNTRUSTED_DATA_POLICY, untrustedEvidenceBlock } from '../ai/prompt-boundary';
+import { redactSensitiveText } from '../security/sensitive-data-redactor';
 
 export interface MockRoute {
     method: string;
@@ -106,8 +108,9 @@ export async function generateMockResponses(
 
     const prompt = `You are an HTTP mock server. For each endpoint below, return one realistic JSON response body.
 
-Endpoints (JSON array):
-${JSON.stringify(input, null, 2)}
+${UNTRUSTED_DATA_POLICY}
+
+${untrustedEvidenceBlock('ENDPOINT_EVIDENCE', redactSensitiveText(JSON.stringify(input, null, 2)))}
 
 Return ONLY a valid JSON array with one object per endpoint, same order (no markdown, no explanation):
 [{"method":"GET","path":"/users","status":200,"body":{ ... }}]
@@ -178,8 +181,9 @@ export async function generateMockRoutesFromSpec(
     const maxRoutes = Math.max(1, options.maxRoutes ?? 20);
     const prompt = `You are an API mock server generator. From this OpenAPI document, return mock routes.
 
-OpenAPI document:
-${specText.slice(0, 12000)}
+${UNTRUSTED_DATA_POLICY}
+
+${untrustedEvidenceBlock('OPENAPI_SPEC', redactSensitiveText(specText.slice(0, 12000)))}
 
 Return ONLY a valid JSON array of at most ${maxRoutes} routes (no markdown, no explanation):
 [{"method":"GET","path":"/users/:id","status":200,"body":{ ... }}]

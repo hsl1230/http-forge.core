@@ -12,7 +12,9 @@ import * as path from 'path';
 import type { McpConfig } from '../infrastructure/config';
 import type { TestSuite } from '../infrastructure/test-suite/interfaces';
 import type { Collection } from '../types/collection';
+import { getMcpToolOutputSchema, hasStructuredMcpOutputSchema } from './mcp-protocol-compat';
 import { enumerateFolders, flattenRequests } from './mcp-collection-utils';
+import { applyToolProfile } from './mcp-tool-profiles';
 import {
   buildCollectionToolDescription,
   buildCollectionToolName,
@@ -35,6 +37,7 @@ export interface McpTool {
   name: string;
   description: string;
   inputSchema: object;
+  outputSchema?: object;
   annotations?: {
     readOnlyHint?: boolean;
     destructiveHint?: boolean;
@@ -91,6 +94,7 @@ const DISCOVERY_AND_MANAGEMENT_TOOL_SUFFIXES: string[] = [
   'create_collection', 'rename_collection', 'delete_collection', 'duplicate_collection',
   'create_folder', 'delete_folder',
   'create_request', 'update_request', 'delete_request', 'set_request_script',
+  'apply_assertion_repair',
   'reorder_collection_items',
   // Suite structure management (file-editable)
   'create_suite', 'update_suite_config',
@@ -143,16 +147,17 @@ export function buildMcpToolList(
       collections.map((c) => c.name),
       suites.map((s) => s.name)
     );
-    return dedupeToolsByName(
+    return applyToolProfile(dedupeToolsByName(
       all
         .filter((t) => !DISCOVERY_AND_MANAGEMENT_TOOL_SUFFIXES.some((s) => t.name.endsWith(s)))
         .map((t) => ({
           name: t.name,
           description: t.description,
           inputSchema: t.inputSchema,
+          ...(hasStructuredMcpOutputSchema(t.name) && { outputSchema: getMcpToolOutputSchema(t.name) }),
           ...(t.annotations && { annotations: t.annotations }),
         }))
-    );
+    ), config.toolProfile);
   }
 
   // Count request tools that flat mode would emit
@@ -183,7 +188,7 @@ export function buildMcpToolList(
   }
 
   if (useDrilldown) {
-    return dedupeToolsByName(
+    return applyToolProfile(dedupeToolsByName(
       buildGenericTools(
         prefix,
         collections.map((c) => c.name),
@@ -192,9 +197,10 @@ export function buildMcpToolList(
         name: t.name,
         description: t.description,
         inputSchema: t.inputSchema,
+        ...(hasStructuredMcpOutputSchema(t.name) && { outputSchema: getMcpToolOutputSchema(t.name) }),
         ...(t.annotations && { annotations: t.annotations }),
       }))
-    );
+    ), config.toolProfile);
   }
 
   // Flat mode: one tool per request / folder / collection / suite
@@ -204,40 +210,48 @@ export function buildMcpToolList(
     const flat = flattenRequests(col);
 
     for (const { request, folderPath } of flat) {
+      const name = buildRequestToolName(prefix, col.id, request.id);
       tools.push({
-        name: buildRequestToolName(prefix, col.id, request.id),
+        name,
         description: buildRequestToolDescription(request.method, request.name, col.name, folderPath),
         inputSchema: REQUEST_INPUT_SCHEMA,
+        outputSchema: getMcpToolOutputSchema(name),
       });
     }
 
+    const collectionName = buildCollectionToolName(prefix, col.id);
     tools.push({
-      name: buildCollectionToolName(prefix, col.id),
+      name: collectionName,
       description: buildCollectionToolDescription(col.name, flat.length),
       inputSchema: COLLECTION_INPUT_SCHEMA,
+      outputSchema: getMcpToolOutputSchema(collectionName),
     });
 
     for (const { folderPath, requestCount } of enumerateFolders(col)) {
       if (requestCount === 0) continue;
+      const name = buildFolderToolName(prefix, col.id, folderPath);
       tools.push({
-        name: buildFolderToolName(prefix, col.id, folderPath),
+        name,
         description: buildFolderToolDescription(folderPath, col.name, requestCount),
         inputSchema: FOLDER_INPUT_SCHEMA,
+        outputSchema: getMcpToolOutputSchema(name),
       });
     }
   }
 
   for (const suite of suites) {
+    const name = buildSuiteToolName(prefix, suite.id);
     tools.push({
-      name: buildSuiteToolName(prefix, suite.id),
+      name,
       description: buildSuiteToolDescription(
         suite.name,
         (suite.nodes.filter(n => (n as any).type === 'request').length),
         suite.config.iterations
       ),
       inputSchema: SUITE_INPUT_SCHEMA,
+      outputSchema: getMcpToolOutputSchema(name),
     });
   }
 
-  return dedupeToolsByName(tools);
+  return applyToolProfile(dedupeToolsByName(tools), config.toolProfile);
 }

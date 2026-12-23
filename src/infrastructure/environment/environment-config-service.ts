@@ -22,6 +22,7 @@ import { parsePostmanEnvironment } from '../import-export/import-postman-environ
 import { writeEnvFile } from '../import-export/rest-client-export';
 import { isSystemEnvironmentFile, loadEnvironmentsFromFolder } from './environment-file-loader';
 import { VariableResolver } from './variable-interpolator';
+import { createScopedResolver, createVariableScope } from './variable-scope';
 
 /**
  * Default state keys for persistence
@@ -582,24 +583,14 @@ export class EnvironmentConfigService implements IEnvironmentConfigService {
      * Create a VariableResolver pre-loaded with environment variables.
      */
     private createResolver(envName?: string, extraVariables?: Record<string, string>): VariableResolver {
-        const env = this.getResolvedEnvironment(envName);
-        const envVars = env?.variables || {};
-        // NOTE: getResolvedEnvironment(envName) already merges the requested
-        // environment's runtime locals (pm.environment.set values).
-        // Keep globals at the globals tier, but lift runtime pm.globals.set()
-        // writes into the highest-precedence variables tier so stale env-file
-        // values with the same key cannot shadow fresh runtime globals.
-        const runtimeGlobals = this.getGlobalVariables();
-        const runtimeGlobalLocals = this.getGlobalVariableLocals();
-        return new VariableResolver({
-            globals: runtimeGlobals,
-            collectionVariables: {},
-            environmentVariables: envVars,
-            variables: {
-                ...runtimeGlobalLocals,
-                ...(extraVariables || {})
-            },
-        });
+        // getResolvedEnvironment() already merges the requested environment's
+        // runtime locals (pm.environment.set values) and secrets. Runtime
+        // pm.globals.set() writes sit above environment (so stale env-file
+        // values cannot shadow them) and below extra/local variables.
+        return createScopedResolver(createVariableScope(this, {
+            environment: this.getResolvedEnvironment(envName)?.variables || {},
+            localVariables: extraVariables,
+        }));
     }
 
     private saveFolderSharedConfig(config: SharedConfig): void {

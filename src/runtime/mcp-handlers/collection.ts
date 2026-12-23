@@ -10,6 +10,13 @@ import {
   findFolderById,
   resolveCollectionByLabel,
 } from './helpers';
+import {
+  assertPreviewFresh,
+  buildDeletePreview,
+  buildPreview,
+  previewHashOf,
+  recordAppliedMutation,
+} from './mutation-preview';
 import type { McpToolHandler } from './types';
 
 /**
@@ -54,7 +61,19 @@ export const collectionHandlers: McpToolHandler[] = [
       const col = resolveCollectionByLabel(args.collection, collections);
       const newName = typeof args.newName === 'string' ? args.newName.trim() : '';
       if (!newName) throw badRequest('"newName" is required');
+      const audit = { tool: 'rename_collection', collectionId: col.id, target: col.name };
+      if (args.dryRun === true) {
+        return buildPreview({
+          target: { collection: col.name },
+          before: { name: col.name },
+          after: { name: newName },
+          hashParts: ['rename_collection', col.id, newName],
+        });
+      }
+      const previewHash = previewHashOf(['rename_collection', col.id, newName]);
+      await assertPreviewFresh(args, previewHash, services, audit);
       await services.collection.renameCollection(col.id, newName);
+      await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
       return { id: col.id, oldName: col.name, newName, renamed: true };
     },
   },
@@ -62,9 +81,20 @@ export const collectionHandlers: McpToolHandler[] = [
   {
     toolNames: [GENERIC_TOOL_NAMES.deleteCollection],
     async handle({ args, services, collections }) {
-      if (args.confirm !== true) throw badRequest('"confirm" must be true to delete a collection');
       const col = resolveCollectionByLabel(args.collection, collections);
+      const audit = { tool: 'delete_collection', collectionId: col.id, target: col.name };
+      const hashParts = ['delete_collection', col.id, col.name];
+      if (args.dryRun === true) {
+        return buildDeletePreview({
+          target: { collection: col.name },
+          removed: { id: col.id, name: col.name, requestCount: flattenRequests(col).length },
+          hashParts,
+        });
+      }
+      if (args.confirm !== true) throw badRequest('"confirm" must be true to delete a collection');
+      await assertPreviewFresh(args, previewHashOf(hashParts), services, audit);
       await services.collection.deleteCollection(col.id);
+      await recordAppliedMutation(services, audit, previewHashOf(hashParts), args.previewHash === previewHashOf(hashParts));
       return { deleted: true, collection: col.name };
     },
   },
@@ -116,7 +146,6 @@ export const collectionHandlers: McpToolHandler[] = [
   {
     toolNames: [GENERIC_TOOL_NAMES.deleteFolder],
     async handle({ args, services, collections }) {
-      if (args.confirm !== true) throw badRequest('"confirm" must be true to delete a folder');
       const col = resolveCollectionByLabel(args.collection, collections);
       if (typeof args.folder !== 'string' || !args.folder.trim()) throw badRequest('"folder" is required');
       const fq = args.folder.toLowerCase();
@@ -127,7 +156,24 @@ export const collectionHandlers: McpToolHandler[] = [
       const folderItem = findFolderById(col.items, folderMeta.folderId);
       if (!folderItem) throw badRequest(`folder "${args.folder}" could not be resolved`);
       const requestsRemoved = folderMeta.requestCount;
+      const audit = { tool: 'delete_folder', collectionId: col.id, target: folderMeta.folderPath };
+      const hashParts = ['delete_folder', col.id, folderItem.id, folderMeta.folderPath];
+      if (args.dryRun === true) {
+        return buildDeletePreview({
+          target: { collection: col.name, folder: folderMeta.folderPath },
+          removed: {
+            id: folderItem.id,
+            name: folderItem.name,
+            requestsRemoved,
+            subfolders: enumerateFolders(col).filter((f) => f.folderPath.startsWith(folderMeta.folderPath + '/')).length,
+          },
+          hashParts,
+        });
+      }
+      if (args.confirm !== true) throw badRequest('"confirm" must be true to delete a folder');
+      await assertPreviewFresh(args, previewHashOf(hashParts), services, audit);
       await services.collection.deleteFolder(col.id, folderItem.id);
+      await recordAppliedMutation(services, audit, previewHashOf(hashParts), args.previewHash === previewHashOf(hashParts));
       return { deleted: true, folder: folderMeta.folderPath, requestsRemoved };
     },
   },

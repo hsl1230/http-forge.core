@@ -25,6 +25,7 @@ import type { IVariableInterpolator } from '../../types/environment-config';
 import { augmentWithDynamicVars, resolveDynamicVariable } from '../../utils/dynamic-variables';
 import { evaluateExpression, isExpression } from '../../utils/expression-evaluator';
 import { applyFilterChain, parseFilterChain } from '../../utils/filter-engine';
+import { deserializeTypedValue } from '../../utils/typed-value';
 
 /**
  * Parse arguments from a dynamic variable call, e.g. "1, 100" → [1, 100]
@@ -242,7 +243,7 @@ export class VariableResolver {
             // Typed variable with property access: arr[0], obj.key, arr[1].name
             const varName = propAccess[1];
             if (variables[varName] !== undefined) {
-                const value = this.deserializeValue(variables[varName]);
+                const value = deserializeTypedValue(variables[varName]);
                 const accessPath = propAccess[2];
                 const result = this.resolvePropertyAccess(value, accessPath);
                 if (result !== undefined) {
@@ -303,7 +304,7 @@ export class VariableResolver {
         if (propAccess) {
             const varName = propAccess[1];
             if (variables[varName] !== undefined) {
-                const value = this.deserializeValue(variables[varName]);
+                const value = deserializeTypedValue(variables[varName]);
                 const result = this.resolvePropertyAccess(value, propAccess[2]);
                 if (result !== undefined) { return result; }
             }
@@ -311,7 +312,7 @@ export class VariableResolver {
 
         // Regular variable lookup (deserialize typed values)
         if (variables[input] !== undefined) {
-            return this.deserializeValue(variables[input]);
+            return deserializeTypedValue(variables[input]);
         }
 
         // Try as JavaScript expression
@@ -326,25 +327,12 @@ export class VariableResolver {
     }
 
     /**
-     * Deserialize a single value: strip \x1E type marker and JSON.parse if present.
-     * Returns the native type for marked values, or the raw value as-is.
-     */
-    private deserializeValue(raw: any): any {
-        if (typeof raw === 'string' && raw.charCodeAt(0) === 0x1E) {
-            const json = raw.slice(1);
-            if (json === 'undefined') { return undefined; }
-            try { return JSON.parse(json); } catch { return raw; }
-        }
-        return raw;
-    }
-
-    /**
      * Deserialize all type-marked variables for expression evaluation.
      */
     private deserializeVariables(variables: Record<string, any>): Record<string, any> {
         const result: Record<string, any> = {};
         for (const [key, value] of Object.entries(variables)) {
-            result[key] = this.deserializeValue(value);
+            result[key] = deserializeTypedValue(value);
         }
         return result;
     }

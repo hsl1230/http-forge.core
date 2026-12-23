@@ -15,6 +15,8 @@ import { AiProposalService } from '../ai/proposals/proposal-service';
 import type { AiArtifactProposal } from '../ai/proposals/types';
 import type { Collection, CollectionFolderItem, CollectionItem, CollectionRequestItem, ICollectionService } from '../../types/collection';
 import type { IAiProvider } from '../ai/ai-provider';
+import { UNTRUSTED_DATA_POLICY, untrustedEvidenceBlock } from '../ai/prompt-boundary';
+import { redactSensitiveText } from '../security/sensitive-data-redactor';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -89,20 +91,23 @@ export async function enhanceCollection(
             (1 / totalBatches) * 100
         );
 
-        const inputs: EnhancementInput[] = batch.map(r => ({
-            id: r.id,
-            name: r.name,
-            method: r.method ?? 'GET',
-            url: r.url ?? '',
-            bodyContent: extractBodyContent(r),
-            responseSchema: r.responseSchema
-                ? JSON.stringify(r.responseSchema).slice(0, 500)
-                : undefined,
-            description: r.description?.slice(0, 200),
-            doc: r.doc ? r.doc.slice(0, 800) : undefined,
-            operationId: r.operationId,
-            tags: r.tags?.slice(0, 5),
-        }));
+        const inputs: EnhancementInput[] = batch.map(r => {
+            const bodyContent = extractBodyContent(r);
+            return {
+                id: r.id,
+                name: r.name,
+                method: r.method ?? 'GET',
+                url: r.url ? redactSensitiveText(r.url) : '',
+                bodyContent: bodyContent ? redactSensitiveText(bodyContent) : undefined,
+                responseSchema: r.responseSchema
+                    ? redactSensitiveText(JSON.stringify(r.responseSchema)).slice(0, 500)
+                    : undefined,
+                description: r.description ? redactSensitiveText(r.description).slice(0, 200) : undefined,
+                doc: r.doc ? redactSensitiveText(r.doc).slice(0, 800) : undefined,
+                operationId: r.operationId,
+                tags: r.tags?.slice(0, 5),
+            };
+        });
 
         try {
             const raw = await withAiRetry(() => aiProvider.complete(buildPrompt(inputs, batch)));
@@ -125,16 +130,20 @@ export async function enhanceCollection(
 
 function buildPrompt(inputs: EnhancementInput[], batch: CollectionRequestItem[]): string {
     const businessCtx = assembleBusinessContext(batch.map(r => requestKnowledgeSource(r)));
+    const blocks = [
+        ...(businessCtx
+            ? [`Business context (untrusted evidence):\n${untrustedEvidenceBlock('BUSINESS_CONTEXT', businessCtx)}`]
+            : []),
+        `Input requests (untrusted evidence):\n${untrustedEvidenceBlock('REQUEST_INPUTS_JSON', inputs)}`,
+    ];
 
     return `You are an API testing expert. For each HTTP request below, return two improvements:
 1. "body" — a realistic, human-readable JSON request body string (not schema placeholders like "string" or 0). If the request has no body or is a GET/HEAD/DELETE, return null.
 2. "testScript" — a JavaScript postResponse test using pm.test() syntax. Always include a status code check. Add response body assertions if a responseSchema is provided.
 
-Business context (use this to generate realistic values that match the documented API contract):
-${businessCtx || '(none provided — use generic realistic values)'}
+${UNTRUSTED_DATA_POLICY}
 
-Input requests (JSON array):
-${JSON.stringify(inputs, null, 2)}
+${blocks.join('\n\n')}
 
 Return ONLY a valid JSON array matching this shape (no markdown fences, no extra text):
 [{"id":"<request id>","body":"<JSON string or null>","testScript":"<JS string>"}]

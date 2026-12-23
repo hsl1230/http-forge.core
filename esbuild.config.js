@@ -95,7 +95,18 @@ const external = [
 // Raised to 874 KB (2026-12) for HAR capture matching/import: API-only
 // resource classification, existing-request template matching, host-matching
 // environment resolution/creation, and history recording (~7 KB minified).
-const SIZE_BUDGET_BYTES = 874 * 1024;
+// Raised to 894 KB (2026-12) for the approved assertion repair and safe
+// verification MCP path, proposal state, and bounded diagnostics (~6 KB).
+// Raised to 897 KB (2026-12) for optional value-safe run-diagnosis narratives.
+// Raised to 900 KB (2026-12) for shared diagnosis and MCP protocol negotiation.
+// Raised to 904 KB (2026-12) for diagnosis paging and bounded MCP run waiting.
+// Raised to 912 KB (2026-12) for persisted run comparison and structured MCP errors.
+// Raised to 920 KB (2026-12) for shared prompt-boundary redaction and deterministic assertion-repair fallback.
+// Raised to 930 KB (2026-12) for MCP mutation previews/audit and the shared additive result envelope.
+// Raised to 970 KB (2026-12) for the remaining agent-native backlog: boundary redaction/budgets,
+// output schemas/profiles/resources/prompts, run history/baselines, contract validation and evaluation.
+// Raised to 980 KB (2026-12) for A-07 cascade grouping and the C-04 shared proposal registry.
+const SIZE_BUDGET_BYTES = 980 * 1024;
 
 async function build() {
   const commonConfig = {
