@@ -36,6 +36,29 @@ describe('B-02 precise MCP output schemas', () => {
     }
   });
 
+  it('advertises precise schemas for pure JSON read/management tools', () => {
+    const tools = buildMcpToolList([], [], { toolMode: 'drilldown' } as never);
+    for (const name of ['list_collections', 'list_folders', 'list_requests', 'get_environment', 'list_suites', 'get_suite']) {
+      const schema = tools.find((tool) => tool.name === name)?.outputSchema;
+      expect(schema).toMatchObject({ type: 'object' });
+    }
+    expect(validateMcpOutput(getMcpOutputSchema('list_collections')!, {
+      ...envelope,
+      data: { collections: [{ name: 'Demo' }] },
+    })).toEqual([]);
+    expect(validateMcpOutput(getMcpOutputSchema('list_collections')!, {
+      ...envelope,
+      data: {},
+    })).toContain('$.data.collections: required');
+    expect(validateMcpOutput(getMcpOutputSchema('list_requests')!, {
+      collection: 'Demo',
+      total: 0,
+      offset: 0,
+      limit: 50,
+      requests: [],
+    })).toEqual([]);
+  });
+
   it('validates run suite result shapes and catches missing summary fields', () => {
     const schema = getMcpOutputSchema('run_suite')!;
     expect(validateMcpOutput(schema, {

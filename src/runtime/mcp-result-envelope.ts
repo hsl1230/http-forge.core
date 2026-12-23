@@ -28,6 +28,17 @@ export interface McpResultEnvelope<TData> {
   nextActions: McpNextAction[];
 }
 
+/** Reserved envelope keys, in canonical order. */
+export const MCP_RESULT_ENVELOPE_KEYS = [
+  'status',
+  'summary',
+  'data',
+  'artifacts',
+  'warnings',
+  'truncated',
+  'nextActions',
+] as const;
+
 /** Build a predictable, additive response envelope for MCP clients. */
 export function createMcpResultEnvelope<TData>(
   options: McpResultEnvelopeOptions<TData>,
@@ -66,4 +77,23 @@ export function withMcpResultEnvelope<
     ...payload,
     ...envelope,
   };
+}
+
+/**
+ * Project a complete MCP result to the `structuredContent` payload used on
+ * modern protocol revisions.
+ *
+ * Envelope results (`withMcpResultEnvelope` / `createMcpResultEnvelope`) keep
+ * only the canonical envelope keys: the full legacy payload already lives under
+ * `data`, so modern clients do not receive legacy top-level fields twice. Flat
+ * results without an envelope are returned unchanged because they carry no
+ * envelope duplication. Non-object values return `undefined`.
+ */
+export function toMcpStructuredContent(value: unknown): Record<string, unknown> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (!MCP_RESULT_ENVELOPE_KEYS.every((key) => key in record)) return record;
+  const structured: Record<string, unknown> = {};
+  for (const key of MCP_RESULT_ENVELOPE_KEYS) structured[key] = record[key];
+  return structured;
 }

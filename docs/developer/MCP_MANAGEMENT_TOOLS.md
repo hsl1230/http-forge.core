@@ -1563,11 +1563,24 @@ create/delete/variable set/unset/global set, `apply_env_vars`,
   result lists become compact omitted markers with `truncated: true`), then the
   byte budget (`MCP_DEFAULT_MAX_OUTPUT_BYTES`, 64 KiB). Oversized results are
   copied, explicitly marked `truncated` with a warning, and never silently clipped.
-- Precise `outputSchema` values now exist for `diagnose_run`, `compare_runs`,
-  `run_request`, `run_folder`, `run_collection`, `run_suite`, `get_run_status`,
-  `get_run_summary` and `get_failed_requests`; the generic object schema remains
-  the fallback. `getMcpOutputSchema`/`validateMcpOutput` live in
+- All generic tools and flat-mode run tools advertise an `outputSchema` on
+  structured-output revisions. Precise schemas exist for the diagnosis/run
+  tools (`diagnose_run`, `compare_runs`, `run_request`, `run_folder`,
+  `run_collection`, `run_suite`, `get_run_status`, `get_run_summary`,
+  `get_failed_requests`) and representative pure JSON/management tools
+  (`list_collections`, `list_folders`, `list_requests`, `search_requests`,
+  `get_request`, `get_environment`, `list_environments`,
+  `get_environment_variables`, `set_variable`, `get_globals`, `list_suites`,
+  `get_suite`, `get_request_script`, `list_proposals`, `get_proposal`,
+  `get_run_baseline`, `list_run_history`); the generic object schema remains the
+  fallback. `getMcpOutputSchema`/`validateMcpOutput` live in
   `runtime/mcp-output-schemas.ts`.
+- On structured-output revisions `structuredContent` is deduplicated via
+  `toMcpStructuredContent` (`runtime/mcp-result-envelope.ts`). Envelope results
+  emit only the canonical `{status, summary, data, artifacts, warnings,
+  truncated, nextActions}` keys because the full legacy payload is already under
+  `data`; legacy top-level fields stay in the text JSON block. Flat results are
+  emitted unchanged. Both HTTP adapters use this same helper.
 - `mcp.toolProfile` selects `full` (default), `read-only` (annotation-derived;
   never exposes writers), `execution`, `diagnose`, `maintain` or `author`.
   Existing `toolMode` behavior is unchanged.

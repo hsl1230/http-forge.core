@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { buildMcpToolList } from '../runtime/mcp-tool-builder';
 import {
   filterMcpToolsForProtocol,
+  getMcpToolOutputSchema,
+  hasStructuredMcpOutputSchema,
   negotiateMcpProtocolVersion,
   supportsStructuredMcpOutput,
 } from '../runtime/mcp-protocol-compat';
@@ -27,5 +29,18 @@ describe('MCP structured output compatibility', () => {
     expect(modernDiagnosis?.outputSchema).toMatchObject({ type: 'object', additionalProperties: true });
     expect(modernTools.find((tool) => tool.name === 'run_suite')?.outputSchema).toMatchObject({ type: 'object' });
     expect(modernTools.find((tool) => tool.name === 'compare_runs')?.outputSchema).toMatchObject({ type: 'object' });
+    expect(modernTools.find((tool) => tool.name === 'list_collections')?.outputSchema)
+      .toMatchObject({ type: 'object', required: expect.arrayContaining(['status', 'data']) });
+    expect(legacyTools.find((tool) => tool.name === 'list_collections')).not.toHaveProperty('outputSchema');
+  });
+
+  it('matches structured-output tool names on suffix boundaries', () => {
+    expect(hasStructuredMcpOutputSchema('list_collections')).toBe(true);
+    expect(hasStructuredMcpOutputSchema('http_forge_list_collections')).toBe(true);
+    expect(hasStructuredMcpOutputSchema('http_forge_request__col__req')).toBe(true);
+    expect(hasStructuredMcpOutputSchema('diagnose_runs')).toBe(false);
+    expect(hasStructuredMcpOutputSchema('xxdiagnose_run')).toBe(false);
+    expect(getMcpToolOutputSchema('list_folders')).toMatchObject({ type: 'object' });
+    expect(getMcpToolOutputSchema('create_collection')).toEqual({ type: 'object', additionalProperties: true });
   });
 });

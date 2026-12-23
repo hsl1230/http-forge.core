@@ -27,6 +27,7 @@ import { FileMcpMutationAuditLog } from './mcp-mutation-audit-log';
 import { SharedProposalRegistry } from '../infrastructure/proposals/shared-proposal-registry';
 import { listMcpResources, readMcpResource } from './mcp-resources';
 import { getMcpErrorCode, McpToolError } from './mcp-errors';
+import { toMcpStructuredContent } from './mcp-result-envelope';
 import {
   filterMcpToolsForProtocol,
   hasStructuredMcpOutputSchema,
@@ -281,8 +282,8 @@ async function dispatchRpc(
       const toolResult: Record<string, unknown> = { content: [{ type: 'text', text: rewritten + linkSuffix }] };
       if (supportsStructuredMcpOutput(protocolVersion) && hasStructuredMcpOutputSchema(name)) {
         try {
-          const structuredContent = JSON.parse(rewritten) as unknown;
-          if (structuredContent && typeof structuredContent === 'object' && !Array.isArray(structuredContent)) {
+          const structuredContent = toMcpStructuredContent(JSON.parse(rewritten));
+          if (structuredContent) {
             toolResult.structuredContent = structuredContent;
           }
         } catch {

@@ -210,38 +210,46 @@ export function buildMcpToolList(
     const flat = flattenRequests(col);
 
     for (const { request, folderPath } of flat) {
+      const name = buildRequestToolName(prefix, col.id, request.id);
       tools.push({
-        name: buildRequestToolName(prefix, col.id, request.id),
+        name,
         description: buildRequestToolDescription(request.method, request.name, col.name, folderPath),
         inputSchema: REQUEST_INPUT_SCHEMA,
+        outputSchema: getMcpToolOutputSchema(name),
       });
     }
 
+    const collectionName = buildCollectionToolName(prefix, col.id);
     tools.push({
-      name: buildCollectionToolName(prefix, col.id),
+      name: collectionName,
       description: buildCollectionToolDescription(col.name, flat.length),
       inputSchema: COLLECTION_INPUT_SCHEMA,
+      outputSchema: getMcpToolOutputSchema(collectionName),
     });
 
     for (const { folderPath, requestCount } of enumerateFolders(col)) {
       if (requestCount === 0) continue;
+      const name = buildFolderToolName(prefix, col.id, folderPath);
       tools.push({
-        name: buildFolderToolName(prefix, col.id, folderPath),
+        name,
         description: buildFolderToolDescription(folderPath, col.name, requestCount),
         inputSchema: FOLDER_INPUT_SCHEMA,
+        outputSchema: getMcpToolOutputSchema(name),
       });
     }
   }
 
   for (const suite of suites) {
+    const name = buildSuiteToolName(prefix, suite.id);
     tools.push({
-      name: buildSuiteToolName(prefix, suite.id),
+      name,
       description: buildSuiteToolDescription(
         suite.name,
         (suite.nodes.filter(n => (n as any).type === 'request').length),
         suite.config.iterations
       ),
       inputSchema: SUITE_INPUT_SCHEMA,
+      outputSchema: getMcpToolOutputSchema(name),
     });
   }
 

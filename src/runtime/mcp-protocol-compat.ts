@@ -2,6 +2,7 @@
 
 import type { McpTool } from './mcp-tool-builder';
 import { getMcpOutputSchema } from './mcp-output-schemas';
+import { GENERIC_TOOL_NAMES } from './mcp-tool-names';
 
 export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
   '2025-11-25',
@@ -15,17 +16,14 @@ export const MCP_OBJECT_OUTPUT_SCHEMA = {
   additionalProperties: true,
 } as const;
 
-const STRUCTURED_OUTPUT_TOOL_SUFFIXES = [
-  'diagnose_run',
-  'compare_runs',
-  'run_request',
-  'run_folder',
-  'run_collection',
-  'run_suite',
-  'get_run_status',
-  'get_run_summary',
-  'get_failed_requests',
-] as const;
+const STRUCTURED_OUTPUT_TOOL_SUFFIXES: readonly string[] = Object.values(GENERIC_TOOL_NAMES);
+
+/** Flat-mode dynamic run tools are named `<prefix>request__...` etc. */
+const FLAT_DYNAMIC_TOOL_PATTERN = /(?:^|_)(?:request|collection|folder|suite)__/;
+
+function matchesToolSuffix(toolName: string, suffix: string): boolean {
+  return toolName === suffix || toolName.endsWith(`_${suffix}`);
+}
 
 export function negotiateMcpProtocolVersion(requested: unknown): string {
   if (typeof requested === 'string'
@@ -40,7 +38,8 @@ export function supportsStructuredMcpOutput(protocolVersion: string | undefined)
 }
 
 export function hasStructuredMcpOutputSchema(toolName: string): boolean {
-  return STRUCTURED_OUTPUT_TOOL_SUFFIXES.some((suffix) => toolName.endsWith(suffix));
+  return STRUCTURED_OUTPUT_TOOL_SUFFIXES.some((suffix) => matchesToolSuffix(toolName, suffix))
+    || FLAT_DYNAMIC_TOOL_PATTERN.test(toolName);
 }
 
 /** Precise output schema for a structured-output tool, falling back to the generic object schema. */

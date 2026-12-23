@@ -50,7 +50,7 @@ export type { McpPromptArg, McpPromptDef, PromptResult } from './runtime/mcp-pro
 export { McpRunStore } from './runtime/mcp-run-store';
 export { MCP_ERROR_CODES, McpToolError, getMcpErrorCode } from './runtime/mcp-errors';
 export type { McpErrorCode } from './runtime/mcp-errors';
-export { createMcpResultEnvelope, withMcpResultEnvelope } from './runtime/mcp-result-envelope';
+export { createMcpResultEnvelope, withMcpResultEnvelope, MCP_RESULT_ENVELOPE_KEYS, toMcpStructuredContent } from './runtime/mcp-result-envelope';
 export type {
   McpNextAction,
   McpOperationStatus,
@@ -66,11 +66,18 @@ export { buildMcpToolList, decodeCursor, encodeCursor } from './runtime/mcp-tool
 export type { McpTool } from './runtime/mcp-tool-builder';
 export {
   filterMcpToolsForProtocol,
+  getMcpToolOutputSchema,
   hasStructuredMcpOutputSchema,
   negotiateMcpProtocolVersion,
   supportsStructuredMcpOutput,
   SUPPORTED_MCP_PROTOCOL_VERSIONS,
 } from './runtime/mcp-protocol-compat';
+export {
+  getMcpOutputSchema,
+  MCP_OUTPUT_SCHEMAS,
+  validateMcpOutput,
+} from './runtime/mcp-output-schemas';
+export type { McpOutputSchema } from './runtime/mcp-output-schemas';
 export {
     buildCollectionToolDescription,
     buildCollectionToolName,

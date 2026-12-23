@@ -82,6 +82,48 @@ describe('core MCP HTTP adapter contract', () => {
     expect(modernDiagnose).toMatchObject({ outputSchema: { type: 'object' } });
   });
 
+  it('returns deduplicated structuredContent for management tools and keeps legacy text fields', async () => {
+    const modern = await postJson(port, {
+      jsonrpc: '2.0',
+      id: 5,
+      method: 'tools/list',
+    }, '2025-06-18');
+    const listCollections = modern.result.tools.find((tool: { name: string }) => tool.name === 'list_collections');
+    expect(listCollections).toMatchObject({ outputSchema: { type: 'object' } });
+    expect(listCollections.outputSchema.required).toEqual(
+      expect.arrayContaining(['status', 'summary', 'data', 'nextActions']),
+    );
+
+    const modernCall = await postJson(port, {
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: { name: 'list_collections', arguments: {} },
+    }, '2025-06-18');
+    expect(modernCall.result.structuredContent).toMatchObject({
+      status: 'success',
+      data: { collections: [] },
+    });
+    expect(modernCall.result.structuredContent).not.toHaveProperty('collections');
+    expect(JSON.parse(modernCall.result.content[0].text)).toMatchObject({
+      collections: [],
+      status: 'success',
+      data: { collections: [] },
+    });
+
+    const legacyCall = await postJson(port, {
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: { name: 'list_collections', arguments: {} },
+    }, '2024-11-05');
+    expect(legacyCall.result).not.toHaveProperty('structuredContent');
+    expect(JSON.parse(legacyCall.result.content[0].text)).toMatchObject({
+      collections: [],
+      status: 'success',
+    });
+  });
+
   it('returns stable error data codes for missing run artifacts', async () => {
     const response = await postJson(port, {
       jsonrpc: '2.0',

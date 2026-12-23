@@ -4,7 +4,7 @@ import type { McpDispatchServices, McpToolContext } from '../runtime/mcp-handler
 import { GENERIC_TOOL_NAMES } from '../runtime/mcp-tool-names';
 import { GENERIC_TOOL_REGISTRY } from '../runtime/mcp-handlers/registry';
 import { McpRunStore } from '../runtime/mcp-run-store';
-import { createMcpResultEnvelope, withMcpResultEnvelope } from '../runtime/mcp-result-envelope';
+import { createMcpResultEnvelope, toMcpStructuredContent, withMcpResultEnvelope } from '../runtime/mcp-result-envelope';
 
 const REQUIRED_KEYS = [
   'status',
@@ -146,6 +146,27 @@ describe('MCP shared result envelope', () => {
     expect(applied.request).toBe('Get User');
     expect(applied.status).toBe('success');
     expect(ctx.services.collection.updateRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('deduplicates envelope results for modern structuredContent while flat results pass through', () => {
+    const full = withMcpResultEnvelope(
+      { collections: [{ name: 'Demo' }] },
+      { summary: 'Found 1 collection(s).' },
+    );
+
+    expect(toMcpStructuredContent(full)).toEqual({
+      status: 'success',
+      summary: 'Found 1 collection(s).',
+      data: { collections: [{ name: 'Demo' }] },
+      artifacts: [],
+      warnings: [],
+      truncated: false,
+      nextActions: [],
+    });
+    expect(toMcpStructuredContent({ collection: 'Demo', folders: [] }))
+      .toEqual({ collection: 'Demo', folders: [] });
+    expect(toMcpStructuredContent(null)).toBeUndefined();
+    expect(toMcpStructuredContent([1, 2])).toBeUndefined();
   });
 
   it('wraps a representative run tool and keeps the HTTP status inside data', async () => {

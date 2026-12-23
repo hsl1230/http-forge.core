@@ -154,6 +154,168 @@ export const MCP_OUTPUT_SCHEMAS: Record<string, McpOutputSchema> = {
     required: ['runId', 'status', 'totalFailed'],
     properties: { runId: { type: 'string' }, status: { type: 'string' }, totalFailed: { type: 'number' } },
   },
+
+  // ── Pure JSON / management tools ────────────────────────────────────────
+  // Envelope-producing tools advertise the envelope (the modern
+  // structuredContent shape); flat tools advertise their flat result object.
+  list_collections: envelopeSchema({
+    data: {
+      type: 'object',
+      required: ['collections'],
+      properties: { collections: { type: 'array' } },
+      additionalProperties: true,
+    },
+  }),
+  get_request: envelopeSchema({
+    data: {
+      type: 'object',
+      required: ['id', 'name', 'method', 'url'],
+      properties: {
+        id: { type: 'string' },
+        name: { type: 'string' },
+        method: { type: 'string' },
+        url: { type: 'string' },
+      },
+      additionalProperties: true,
+    },
+  }),
+  get_proposal: envelopeSchema({
+    data: {
+      type: 'object',
+      required: ['id', 'kind', 'state'],
+      properties: {
+        id: { type: 'string' },
+        kind: { type: 'string' },
+        state: { type: 'string' },
+      },
+      additionalProperties: true,
+    },
+  }),
+  get_run_baseline: envelopeSchema(),
+  list_run_history: envelopeSchema(),
+  list_folders: {
+    type: 'object',
+    additionalProperties: true,
+    required: ['collection', 'folders'],
+    properties: {
+      collection: { type: 'string' },
+      folders: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['path', 'requestCount'],
+          properties: {
+            path: { type: 'string' },
+            requestCount: { type: 'number' },
+          },
+          additionalProperties: true,
+        },
+      },
+    },
+  },
+  list_requests: {
+    type: 'object',
+    additionalProperties: true,
+    required: ['collection', 'total', 'offset', 'limit', 'requests'],
+    properties: {
+      collection: { type: 'string' },
+      total: { type: 'number' },
+      offset: { type: 'number' },
+      limit: { type: 'number' },
+      requests: { type: 'array' },
+    },
+  },
+  search_requests: {
+    type: 'object',
+    additionalProperties: true,
+    required: ['collection', 'query', 'total', 'requests'],
+    properties: {
+      collection: { type: 'string' },
+      query: { type: 'string' },
+      total: { type: 'number' },
+      requests: { type: 'array' },
+    },
+  },
+  get_environment: {
+    type: 'object',
+    additionalProperties: true,
+    required: ['name', 'variables'],
+    properties: {
+      name: { type: 'string' },
+      variables: { type: 'object' },
+    },
+  },
+  list_environments: {
+    type: 'object',
+    additionalProperties: true,
+    required: ['environments', 'active'],
+    properties: {
+      environments: { type: 'array' },
+      active: { type: 'string' },
+    },
+  },
+  get_environment_variables: {
+    type: 'object',
+    additionalProperties: true,
+    required: ['environment', 'active', 'fileVariables', 'sessionOverrides', 'resolved'],
+    properties: {
+      environment: { type: 'string' },
+      active: { type: 'boolean' },
+      fileVariables: { type: 'object' },
+      sessionOverrides: { type: 'object' },
+      resolved: { type: 'object' },
+    },
+  },
+  set_variable: {
+    type: 'object',
+    additionalProperties: true,
+    required: ['set', 'key', 'environment'],
+    properties: {
+      set: { type: 'boolean' },
+      key: { type: 'string' },
+      environment: { type: 'string' },
+    },
+  },
+  get_globals: {
+    type: 'object',
+    additionalProperties: true,
+    required: ['globals'],
+    properties: { globals: { type: 'object' } },
+  },
+  list_suites: {
+    type: 'object',
+    additionalProperties: true,
+    required: ['suites'],
+    properties: { suites: { type: 'array' } },
+  },
+  get_suite: {
+    type: 'object',
+    additionalProperties: true,
+    required: ['id', 'name', 'nodes', 'requests'],
+    properties: {
+      id: { type: 'string' },
+      name: { type: 'string' },
+      nodes: { type: 'array' },
+      requests: { type: 'array' },
+    },
+  },
+  get_request_script: {
+    type: 'object',
+    additionalProperties: true,
+    required: ['collection', 'request', 'phase', 'script'],
+    properties: {
+      collection: { type: 'string' },
+      request: { type: 'string' },
+      phase: { type: 'string' },
+      script: { type: 'string' },
+    },
+  },
+  list_proposals: {
+    type: 'object',
+    additionalProperties: true,
+    required: ['proposals'],
+    properties: { proposals: { type: 'array' } },
+  },
 };
 
 /** Return the precise schema for a tool name, or undefined when none exists. */
