@@ -14,6 +14,10 @@ These new tools cover *authoring and organizing* that content so that AI agents 
 Both audiences work through Copilot Chat (or any MCP-compatible client) and never
 need to touch JSON files on disk.
 
+> Related: [Agent Surfaces vs. Direct File Editing](./AGENT-SURFACES-VS-FILE-EDITING.md)
+> explains why MCP/CLI provide execution, validation, evidence and approval
+> guarantees even though collections and suites are editable files managed by Git.
+
 ---
 
 ## Audience & Workflow
