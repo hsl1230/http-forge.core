@@ -174,6 +174,8 @@ export {
 export type { ConsoleMessage } from './infrastructure/script/script-utils';
 export { applyExtractionPlan, buildExtractionPlan, redactFullResponse, redactFullResultDetails, redactHeaders, redactHistoryEntry, redactSensitiveText } from './infrastructure/security/sensitive-data-redactor';
 export type { SensitiveExtraction } from './infrastructure/security/sensitive-data-redactor';
+export { redactMcpResult } from './runtime/mcp-result-redaction';
+export { applyMcpDetailProjection, applyMcpOutputBudget, MCP_DEFAULT_MAX_OUTPUT_BYTES } from './runtime/mcp-output-budget';
 export { getSecretValues } from './infrastructure/security/secret-values';
 
 // ============================================================
