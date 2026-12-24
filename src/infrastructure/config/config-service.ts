@@ -326,7 +326,11 @@ export class ConfigService implements IConfigService {
             port: Math.min(65535, Math.max(1, Math.floor(cfg.port ?? 3100))),
             // toolMode: reject anything that isn't a known mode
             toolMode: VALID_MODES.includes(cfg.toolMode as any) ? cfg.toolMode : 'auto',
-            toolProfile: VALID_PROFILES.includes(cfg.toolProfile as any) ? cfg.toolProfile : 'full',
+            // toolProfile: unset or unknown falls back to the narrow default
+            toolProfile: VALID_PROFILES.includes(cfg.toolProfile as any) ? cfg.toolProfile : 'execution',
+            mutationPreview: cfg.mutationPreview === 'optional' ? 'optional' : 'required',
+            // maxOutputBytes: min 4 KiB, max 1 MiB
+            maxOutputBytes: Math.min(1024 * 1024, Math.max(4096, Math.floor(cfg.maxOutputBytes ?? 65536))),
             // drilldownThreshold: min 10, max 500
             drilldownThreshold: Math.min(500, Math.max(10, cfg.drilldownThreshold ?? 100)),
             // toolPageSize: min 10, max 1000 (0 = no pagination, kept as-is)

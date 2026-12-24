@@ -16,6 +16,7 @@ import {
   buildPreview,
   previewHashOf,
   recordAppliedMutation,
+  stateFingerprint,
 } from './mutation-preview';
 import type { McpToolHandler } from './types';
 
@@ -62,15 +63,16 @@ export const collectionHandlers: McpToolHandler[] = [
       const newName = typeof args.newName === 'string' ? args.newName.trim() : '';
       if (!newName) throw badRequest('"newName" is required');
       const audit = { tool: 'rename_collection', collectionId: col.id, target: col.name };
+      const hashParts = ['rename_collection', col.id, col.name, newName];
       if (args.dryRun === true) {
         return buildPreview({
           target: { collection: col.name },
           before: { name: col.name },
           after: { name: newName },
-          hashParts: ['rename_collection', col.id, newName],
+          hashParts,
         });
       }
-      const previewHash = previewHashOf(['rename_collection', col.id, newName]);
+      const previewHash = previewHashOf(hashParts);
       await assertPreviewFresh(args, previewHash, services, audit);
       await services.collection.renameCollection(col.id, newName);
       await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
@@ -83,7 +85,7 @@ export const collectionHandlers: McpToolHandler[] = [
     async handle({ args, services, collections }) {
       const col = resolveCollectionByLabel(args.collection, collections);
       const audit = { tool: 'delete_collection', collectionId: col.id, target: col.name };
-      const hashParts = ['delete_collection', col.id, col.name];
+      const hashParts = ['delete_collection', col.id, col.name, stateFingerprint(col)];
       if (args.dryRun === true) {
         return buildDeletePreview({
           target: { collection: col.name },
@@ -157,7 +159,7 @@ export const collectionHandlers: McpToolHandler[] = [
       if (!folderItem) throw badRequest(`folder "${args.folder}" could not be resolved`);
       const requestsRemoved = folderMeta.requestCount;
       const audit = { tool: 'delete_folder', collectionId: col.id, target: folderMeta.folderPath };
-      const hashParts = ['delete_folder', col.id, folderItem.id, folderMeta.folderPath];
+      const hashParts = ['delete_folder', col.id, folderItem.id, folderMeta.folderPath, stateFingerprint(folderItem)];
       if (args.dryRun === true) {
         return buildDeletePreview({
           target: { collection: col.name, folder: folderMeta.folderPath },

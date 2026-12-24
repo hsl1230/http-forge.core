@@ -108,15 +108,20 @@ describe('C-04 shared AI proposal lifecycle', () => {
       proposalRegistry: registry,
     } as McpDispatchServices;
     const handler = GENERIC_TOOL_REGISTRY.get(GENERIC_TOOL_NAMES.applyStructuralImprovements)!;
+    const preview = await handler.handle({
+      args: { collection: 'Demo', improvements: suggestions, dryRun: true },
+      services, collections: [col],
+    } as never) as Record<string, unknown>;
+    const previewHash = preview.previewHash as string;
 
     await expect(handler.handle({
-      args: { collection: 'Demo', improvements: suggestions, proposalId: proposal.id, proposalHash: 'wrong' },
+      args: { collection: 'Demo', improvements: suggestions, proposalId: proposal.id, proposalHash: 'wrong', previewHash },
       services, collections: [col],
     } as never)).rejects.toThrow(/hash mismatch/);
     expect(registry.get(proposal.id)?.state).toBe('pending');
 
     const applied = await handler.handle({
-      args: { collection: 'Demo', improvements: suggestions, proposalId: proposal.id, proposalHash: proposal.proposalHash },
+      args: { collection: 'Demo', improvements: suggestions, proposalId: proposal.id, proposalHash: proposal.proposalHash, previewHash },
       services, collections: [col],
     } as never) as Record<string, unknown>;
     expect(applied.applied).toBeGreaterThan(0);
