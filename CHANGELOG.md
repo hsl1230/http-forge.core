@@ -5,28 +5,6 @@ All notable changes to @http-forge/core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased (1.4.0)
-
-### Breaking changes
-
-- **`previewHash` is now required for replacing or destructive MCP writes.** Calls that overwrite or remove existing content (update/delete/rename requests, collections, folders, suites and environments; setting an already-set variable; replacing a non-empty script; applying AI env-var, enhancement and structural proposals) must first be made with `dryRun:true`, then repeated with the returned `previewHash`. Without it the call fails with `NEEDS_APPROVAL` ("Preview required: …") and a `preview-required` audit event. Additive writes into empty targets (new environment, unset variable, empty script) still apply without a preview. To restore the old behaviour set `"mcp": { "mutationPreview": "optional" }` in `http-forge.config.json`.
-- **Default `mcp.toolProfile` is now `execution`** (was `full`). Agents get read, run and diagnose tools but no authoring writes unless the workspace widens the profile. Calls to tools outside the active profile fail with `FORBIDDEN` and name the setting to change.
-- **Profile membership:** `diagnose` no longer includes `apply_assertion_repair`; `maintain` is now report-only (drift, coverage, spec validation, suggestions, proposals; no writes or deletes); `author` gains `list_proposals`, `get_proposal`, `reject_proposal` and `apply_assertion_repair`. Flat-mode run tools (`request__…`, `collection__…`, `folder__…`, `suite__…`) are now included in `execution`, `diagnose` and `maintain` instead of being silently dropped.
-
-### Added
-
-- `mcp.mutationPreview` (`required` | `optional`) and `mcp.maxOutputBytes` (4 KiB–1 MiB, default 64 KiB) configuration.
-- `finalizeMcpResult` boundary (redaction → `detail` projection → byte budget) exported for hosts; `assertToolAllowed` and `DEFAULT_MCP_TOOL_PROFILE` exported.
-- Proposals persist across restarts in `.http-forge/proposals/<id>.json` (schema version 1, written atomically, mode 0600). Records stuck in `applying` reset to `pending`; applied/rejected records older than 30 days are pruned; corrupt files are skipped.
-
-### Fixed
-
-- Flat-mode run tools now pass through redaction and the output budget instead of returning raw results.
-- Preview hashes now include the target's current state, so a preview goes stale (and is rejected) when the target changes between dry run and apply.
-- Environment variable previews show only `(set)` / `(unset)` instead of echoing values.
-- Truncated body excerpts are now a plain prefix instead of a partially parsed JSON value.
-- AI task instructions no longer tell agents to apply changes "immediately, without asking"; they describe the dry run → review → apply-with-`previewHash` flow.
-
 ## 1.3.0 - 2026-12-19
 
 ### Added
@@ -36,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Safety and audit:** MCP result-boundary redaction for headers/query/bodies/environment variables/response excerpts; Copilot Chat inline-data untrusted markers and redaction; mutation previews (`dryRun`) with diff/target/validation and SHA-256 `previewHash`; metadata-only mutation audit log at `.http-forge/audit/mutations.jsonl`; audit provenance (`source`, optional actor/summary/runId), bounded retention and local readers; shared proposal registry for assertion-repair and structural-improvement proposals with explicit apply/reject states, diffs and hash checks.
 - **Diagnosis and evaluation:** cross-request cascade grouping from suite order/variable references; run-history baseline inference and flaky classification requiring at least three comparable runs; deterministic response-vs-OpenAPI validation; assertion-quality rubric; opt-in live-model evaluation harness; opt-in local count-only AI-loop metrics including distinct artifact-retention outcomes.
 - **Automation:** report-only drift maintenance workflow (`runMaintenanceWorkflow`) with conflict blocking and timeout-friendly action plan output; `mcp.toolProfile` profiles (`full`, `read-only`, `execution`, `diagnose`, `maintain`, `author`).
+- **MCP tool profile enforcement:** default `mcp.toolProfile` is now `execution` (was `full`); agents get read, run and diagnose tools but no authoring writes unless the workspace widens the profile. Calls to tools outside the active profile fail with `FORBIDDEN` and name the setting to change. Profile membership: `diagnose` no longer includes `apply_assertion_repair`; `maintain` is now report-only (drift, coverage, spec validation, suggestions, proposals; no writes or deletes); `author` gains `list_proposals`, `get_proposal`, `reject_proposal` and `apply_assertion_repair`. Flat-mode run tools (`request__…`, `collection__…`, `folder__…`, `suite__…`) are now included in `execution`, `diagnose` and `maintain` instead of being silently dropped.
+- **`mcp.mutationPreview` and `mcp.maxOutputBytes` configuration:** `mcp.mutationPreview` (`required` | `optional`) and `mcp.maxOutputBytes` (4 KiB–1 MiB, default 64 KiB) configuration. To restore the old behaviour set `"mcp": { "mutationPreview": "optional" }` in `http-forge.config.json`.
+- **Proposals persist across restarts:** in `.http-forge/proposals/<id>.json` (schema version 1, written atomically, mode 0600). Records stuck in `applying` reset to `pending`; applied/rejected records older than 30 days are pruned; corrupt files are skipped.
+- **`finalizeMcpResult` boundary exported:** redaction → `detail` projection → byte budget; `assertToolAllowed` and `DEFAULT_MCP_TOOL_PROFILE` exported.
 
 ### Changed
 
@@ -45,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Stale preview hashes, mismatched proposal hashes and ambiguous cascade producers are rejected or left ungrouped instead of silently applying/guessing; legacy tool fields are preserved under `data` when envelope keys collide.
+- Preview hashes now include the target's current state, so a preview goes stale (and is rejected) when the target changes between dry run and apply.
+- Environment variable previews show only `(set)` / `(unset)` instead of echoing values.
+- Truncated body excerpts are now a plain prefix instead of a partially parsed JSON value.
+- AI task instructions no longer tell agents to apply changes "immediately, without asking"; they describe the dry run → review → apply-with-`previewHash` flow.
 
 ## 1.2.3 - 2026-12-16
 
