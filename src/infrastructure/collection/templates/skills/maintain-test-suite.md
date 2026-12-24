@@ -20,7 +20,7 @@ Keep test suites aligned with their collections and detect drift early.
 - When versions differ, the runner logs a stale-suite warning.
 
 ## Workflow
-1. **Detect**: run `http-forge drift --path <root>` or MCP `check_drift`.
+1. **Detect**: run `http-forge drift --path <root>` (exit 3 means stale, not an error) or MCP `check_drift`.
 2. **Scope**: identify affected suites via `derived_from` endpoint ids.
 3. **Propose**: run MCP `propose_update` to generate merged content (user-override-preserving merge).
 4. **Review**: confirm hand-edited assertions survive (`drift-engine` 3-way merge).
