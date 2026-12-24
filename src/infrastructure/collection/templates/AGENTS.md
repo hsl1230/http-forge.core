@@ -41,8 +41,9 @@ http-forge discover --path <project> --output json
 http-forge generate-suite --path <project> --collection <ref> [--run]
 http-forge architect "intent" --apply
 http-forge qa --path <project> --collection <ref> --base-url <url>
-http-forge drift --path <project>
+http-forge drift --path <project>              # exits 3 when the project changed since the last scan
 http-forge skills list                         # workspace skills (.http-forge/skills)
+http-forge proposals list --state pending --agent   # review recorded proposals
 http-forge mock --collection <ref> --port 3001
 ```
 
@@ -377,7 +378,7 @@ See Quick Reference above for the full list. Add `--include report` for HTML rep
 ### MCP write safety
 - **Profiles:** the server exposes only the tools of `mcp.toolProfile` (default `execution`: read, run, diagnose; no writes). Write tools appear only under `author`, `maintain` or `full`; calling a tool outside the profile returns `FORBIDDEN`. Do not ask to widen the profile to get around a refusal — report it to the user.
 - **Previews:** call a write tool with `dryRun: true` first, show the user the diff, then repeat the call with the returned `previewHash`. A missing hash returns `NEEDS_APPROVAL`; a stale hash (the target changed since the preview) is rejected — preview again. Deletes also need `confirm: true`.
-- **Proposals:** `propose_update` and similar tools only record proposals; a human applies or rejects them.
+- **Proposals:** `propose_update` and similar tools only record proposals; a human applies or rejects them. Humans can review them with `http-forge proposals list|get|reject`; a structural improvement is applied only through `http-forge proposals apply <id> --dry-run` and then `--preview-hash <hash>`, never by editing the proposal file.
 - **Bounded results:** large results come back with `truncated: true` and a `nextActions` hint; follow it (for example `detail: "summary"`) instead of retrying the same call.
 - **Shell access:** if you can run the CLI or edit files, you are outside these MCP safeguards. Only do so when the user has allowed shell access, and still show the change before writing.
 

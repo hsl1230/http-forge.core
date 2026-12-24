@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `AGENTS.md` template tells agents to use `--agent` (redacted, bounded envelope with next actions) instead of `--json` on CLI commands, and adds an "MCP write safety" section. `AGENTS_MD_VERSION` bumped to 11, so existing v10 guides report stale and refresh on `refresh-agents-md --apply`.
+- `AGENTS.md` template tells agents to use `--agent` (redacted, bounded envelope with next actions) instead of `--json` on CLI commands, adds an "MCP write safety" section, and points to `http-forge proposals` for reviewing proposals and to `drift` exit 3 meaning stale. `AGENTS_MD_VERSION` bumped to 11, so existing v10 guides report stale and refresh on `refresh-agents-md --apply`.
+- `maintain-test-suite` skill notes that `http-forge drift` exits 3 when stale. `docs/developer/AGENT-INTEGRATION.md` now names `execution` as the default MCP profile (it still said `full`) and shows the CLI `diagnose` and `proposals` commands.
 
 ## 1.3.0 - 2026-12-19
 
