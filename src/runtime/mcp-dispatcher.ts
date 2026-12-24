@@ -19,7 +19,7 @@ import { McpDispatchServices, McpRunCallbacks, McpToolContext } from './mcp-hand
 import { GENERIC_TOOL_REGISTRY } from './mcp-handlers/registry';
 import type { McpRunStore } from './mcp-run-store';
 import { redactMcpResult } from './mcp-result-redaction';
-import { applyMcpDetailProjection, applyMcpOutputBudget } from './mcp-output-budget';
+import { applyMcpDetailProjection, applyMcpOutputBudget, MCP_DEFAULT_MAX_OUTPUT_BYTES } from './mcp-output-budget';
 import { GENERIC_TOOL_NAMES, type GenericToolName } from './mcp-tool-schemas';
 
 export type { McpDispatchServices, McpRunCallbacks } from './mcp-handlers/types';
@@ -77,15 +77,30 @@ export async function dispatchGenericTool(
   const collections: Collection[] = services.collection.getAllCollections();
   const ctx: McpToolContext = { tool, args, services, runStore, callbacks, collections };
   const result = await handler.handle(ctx);
-  // C-01/B-03: every generic MCP result crosses this single boundary; redact
-  // a projection (the handler's in-memory state is untouched), apply the
-  // optional detail projection, then enforce the shared byte budget.
+  return finalizeMcpResult(tool, args, result, { maxBytes: services.maxOutputBytes });
+}
+
+/**
+ * C-01/B-03: the single model-facing boundary. Every tool result — generic
+ * tools and flat-mode run tools, in the core runtime and the VS Code
+ * extension — must pass through here before it is serialized for the client.
+ * It redacts a projection (the handler's in-memory state is untouched),
+ * applies the optional `detail:"summary"` projection, then enforces the
+ * shared byte budget. When the budget truncates, it suggests a follow-up.
+ */
+export function finalizeMcpResult(
+  tool: string,
+  args: Record<string, unknown>,
+  result: unknown,
+  options: { maxBytes?: number } = {},
+): unknown {
   const redacted = redactMcpResult(result);
   const projected = applyMcpDetailProjection(redacted, args.detail);
-  const bounded = applyMcpOutputBudget(projected);
+  const bounded = applyMcpOutputBudget(projected, options.maxBytes ?? MCP_DEFAULT_MAX_OUTPUT_BYTES);
   if (bounded && typeof bounded === 'object' && !Array.isArray(bounded)) {
     const record = bounded as Record<string, unknown>;
-    if (record.truncated === true && Array.isArray(record.nextActions) && record.nextActions.length === 0 && args.detail !== 'summary') {
+    if (record.truncated === true && args.detail !== 'summary'
+      && (!Array.isArray(record.nextActions) || record.nextActions.length === 0)) {
       record.nextActions = [{
         tool,
         args: { ...args, detail: 'summary' },

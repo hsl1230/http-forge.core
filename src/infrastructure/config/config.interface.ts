@@ -171,6 +171,9 @@ export type McpToolMode = 'flat' | 'drilldown' | 'auto' | 'execution-only';
 /** Optional selectable capability profile for tools/list (B-07). */
 export type McpToolProfile = 'full' | 'read-only' | 'execution' | 'diagnose' | 'maintain' | 'author';
 
+/** Preview binding for MCP update/delete tools. */
+export type McpMutationPreviewMode = 'required' | 'optional';
+
 /**
  * MCP Server project-level configuration (stored in http-forge.config.json)
  */
@@ -205,8 +208,18 @@ export interface McpConfig {
      * tools, or `flat` to always emit one tool per request.
      */
     toolMode: McpToolMode;
-    /** Optional tool-list capability profile; defaults to full (backward compatible). */
+    /**
+     * Tool-list capability profile. Defaults to `execution` (inspect and run,
+     * no definition writes); set `author` or `full` to let agents edit.
+     */
     toolProfile?: McpToolProfile;
+    /**
+     * Whether MCP update/delete tools require a `previewHash` from a prior
+     * dryRun. Defaults to `required`; `optional` accepts unbound writes.
+     */
+    mutationPreview?: McpMutationPreviewMode;
+    /** Byte ceiling for one serialized MCP tool result. Defaults to 65536. */
+    maxOutputBytes?: number;
     /**
      * When `toolMode` is `auto`, switch to drilldown once the number of request
      * tools would exceed this count. Ignored for `flat` and `drilldown`.

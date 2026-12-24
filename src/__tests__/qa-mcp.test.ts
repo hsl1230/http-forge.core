@@ -156,7 +156,8 @@ describe('mcp qa_api handler', () => {
     it('is exposed in drilldown but excluded from execution-only mode', async () => {
         const ws = mkTemp('qamcp-mode-');
         const world = await makeMcpWorld(ws, 'McpRegress');
-        const base = world.config.getMcpConfig();
+        // Tool-mode filtering is under test here, so lift the capability profile.
+        const base = { ...world.config.getMcpConfig(), toolProfile: 'full' as const };
 
         const drilldown = buildMcpToolList([], [], { ...base, toolMode: 'drilldown' }, ws);
         expect(drilldown.some((t) => t.name === 'qa_api')).toBe(true);

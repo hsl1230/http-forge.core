@@ -18,6 +18,7 @@ import {
   buildPreview,
   previewHashOf,
   recordAppliedMutation,
+  stateFingerprint,
 } from './mutation-preview';
 import type { McpToolHandler } from './types';
 
@@ -381,7 +382,7 @@ export const suiteHandlers: McpToolHandler[] = [
         ...(typeof args.delayBetweenRequests === 'number' ? { delayBetweenRequests: args.delayBetweenRequests } : {}),
       };
       const audit = { tool: 'update_suite_config', target: suite.name };
-      const hashParts = ['update_suite_config', suite.id, args.name, args.description, args.nodes, args.iterations, args.stopOnError, args.delayBetweenRequests];
+      const hashParts = ['update_suite_config', suite.id, args.name, args.description, args.nodes, args.iterations, args.stopOnError, args.delayBetweenRequests, stateFingerprint(suite)];
       if (args.dryRun === true) {
         return buildPreview({
           target: { suite: suite.name },
@@ -444,7 +445,7 @@ export const suiteHandlers: McpToolHandler[] = [
       targetArray.splice(index, 0, args.node as any);
       const path = pathPrefix ? `${pathPrefix}.${index}` : `${index}`;
       const audit = { tool: 'add_suite_node', target: `${suite.name}:${path}` };
-      const hashParts = ['add_suite_node', suite.id, args.parentPath, args.branch, index, args.node];
+      const hashParts = ['add_suite_node', suite.id, args.parentPath, args.branch, index, args.node, stateFingerprint(suite)];
       if (args.dryRun === true) {
         return buildPreview({
           target: { suite: suite.name, path },
@@ -476,7 +477,7 @@ export const suiteHandlers: McpToolHandler[] = [
       const previous = container.array[container.index];
       container.array[container.index] = args.node as any;
       const audit = { tool: 'update_suite_node', target: `${suite.name}:${String(args.path)}` };
-      const hashParts = ['update_suite_node', suite.id, String(args.path), args.node];
+      const hashParts = ['update_suite_node', suite.id, String(args.path), args.node, stateFingerprint(suite)];
       if (args.dryRun === true) {
         return buildPreview({
           target: { suite: suite.name, path: String(args.path) },
@@ -501,7 +502,7 @@ export const suiteHandlers: McpToolHandler[] = [
       if (!Array.isArray(workSuite.nodes)) workSuite.nodes = [];
       const container = resolveNodeContainerAtPath(workSuite.nodes, args.path);
       const audit = { tool: 'remove_suite_node', target: `${suite.name}:${String(args.path)}` };
-      const hashParts = ['remove_suite_node', suite.id, String(args.path)];
+      const hashParts = ['remove_suite_node', suite.id, String(args.path), stateFingerprint(suite)];
       if (args.dryRun === true) {
         return buildDeletePreview({
           target: { suite: suite.name, path: String(args.path) },
@@ -537,7 +538,7 @@ export const suiteHandlers: McpToolHandler[] = [
       targetArray.splice(targetIndex, 0, movingNode);
       const toPath = pathPrefix ? `${pathPrefix}.${targetIndex}` : `${targetIndex}`;
       const audit = { tool: 'move_suite_node', target: `${suite.name}:${String(args.fromPath)}->${toPath}` };
-      const hashParts = ['move_suite_node', suite.id, String(args.fromPath), args.toParentPath, args.toBranch, args.toIndex];
+      const hashParts = ['move_suite_node', suite.id, String(args.fromPath), args.toParentPath, args.toBranch, args.toIndex, stateFingerprint(suite)];
       if (args.dryRun === true) {
         return buildPreview({
           target: { suite: suite.name, fromPath: String(args.fromPath), toPath },
@@ -592,7 +593,7 @@ export const suiteHandlers: McpToolHandler[] = [
         : workNodes.length;
       workNodes.splice(insertAt, 0, ...newNodes);
       const audit = { tool: 'add_suite_requests', target: suite.name };
-      const hashParts = ['add_suite_requests', suite.id, insertAt, requestsToAdd];
+      const hashParts = ['add_suite_requests', suite.id, insertAt, requestsToAdd, stateFingerprint(suite)];
       if (args.dryRun === true) {
         return buildPreview({
           target: { suite: suite.name, insertAt },
@@ -646,7 +647,7 @@ export const suiteHandlers: McpToolHandler[] = [
         throw badRequest('either "index" or "request" is required');
       }
       const audit = { tool: 'remove_suite_request', target: `${suite.name}:${removed}` };
-      const hashParts = ['remove_suite_request', suite.id, args.index, args.request, removed];
+      const hashParts = ['remove_suite_request', suite.id, args.index, args.request, removed, stateFingerprint(suite)];
       if (args.dryRun === true) {
         return buildDeletePreview({
           target: { suite: suite.name, request: removed },
@@ -684,7 +685,7 @@ export const suiteHandlers: McpToolHandler[] = [
         return ar - br;
       });
       const audit = { tool: 'reorder_suite_requests', target: suite.name };
-      const hashParts = ['reorder_suite_requests', suite.id, orderList];
+      const hashParts = ['reorder_suite_requests', suite.id, orderList, stateFingerprint(suite)];
       if (args.dryRun === true) {
         return buildPreview({
           target: { suite: suite.name },
@@ -714,10 +715,10 @@ export const suiteHandlers: McpToolHandler[] = [
           target: { suite: suite.name, newSuite: newName },
           before: { suites: 'existing' },
           after: { newSuite: newName, copies: suite.name },
-          hashParts: ['duplicate_suite', suite.id, newName],
+          hashParts: ['duplicate_suite', suite.id, newName, stateFingerprint(suite)],
         });
       }
-      const previewHash = previewHashOf(['duplicate_suite', suite.id, newName]);
+      const previewHash = previewHashOf(['duplicate_suite', suite.id, newName, stateFingerprint(suite)]);
       await assertPreviewFresh(args, previewHash, services, audit);
       const dup = await services.testSuite.duplicateSuite(suite.id, newName);
       await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
@@ -730,7 +731,7 @@ export const suiteHandlers: McpToolHandler[] = [
     async handle({ args, services }) {
       const suite = await resolveSuiteByLabel(args.suite, services);
       const audit = { tool: 'delete_suite', target: suite.name };
-      const hashParts = ['delete_suite', suite.id, suite.name];
+      const hashParts = ['delete_suite', suite.id, suite.name, stateFingerprint(suite)];
       if (args.dryRun === true) {
         return buildDeletePreview({
           target: { suite: suite.name },

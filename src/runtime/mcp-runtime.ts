@@ -18,15 +18,17 @@ import { decodeFolderPath, flattenRequests } from './mcp-collection-utils';
 import {
   CACHE_BUSTING_TOOLS as CACHE_BUSTING_TOOLS_FROM_DISPATCHER,
   dispatchGenericTool as sharedDispatchGenericTool,
+  finalizeMcpResult,
   type McpRunCallbacks
 } from './mcp-dispatcher';
+import { assertToolAllowed, DEFAULT_MCP_TOOL_PROFILE } from './mcp-tool-profiles';
 import { buildPromptResult, MCP_PROMPTS } from './mcp-prompts';
 import { McpRunStore } from './mcp-run-store';
 import { FileAssertionRepairAuditLog } from './mcp-audit-log';
 import { FileMcpMutationAuditLog } from './mcp-mutation-audit-log';
-import { SharedProposalRegistry } from '../infrastructure/proposals/shared-proposal-registry';
+import { proposalRegistryDirectory, SharedProposalRegistry } from '../infrastructure/proposals/shared-proposal-registry';
 import { listMcpResources, readMcpResource } from './mcp-resources';
-import { getMcpErrorCode, McpToolError } from './mcp-errors';
+import { getMcpErrorCode } from './mcp-errors';
 import { toMcpStructuredContent } from './mcp-result-envelope';
 import {
   filterMcpToolsForProtocol,
@@ -138,7 +140,7 @@ async function getCachedToolList(
   container: ReturnType<typeof createNodeContainer>
 ): Promise<McpTool[]> {
   const mcpCfg = container.config.getMcpConfig();
-  const profile = mcpCfg.toolProfile ?? 'full';
+  const profile = mcpCfg.toolProfile ?? DEFAULT_MCP_TOOL_PROFILE;
   const cached = toolListCache.get(workspaceFolder);
   if (cached && cached.expiresAt > Date.now() && cached.profile === profile) return cached.tools;
 
@@ -608,14 +610,13 @@ async function dispatchTool(
 ): Promise<unknown> {
   const workspaceFolder = instance.workspaceFolder;
   const stripped = stripToolPrefix(instance.container!, name);
+  const mcpCfg = instance.container!.config.getMcpConfig();
 
-  const profile = instance.container!.config.getMcpConfig().toolProfile ?? 'full';
+  const profile = mcpCfg.toolProfile ?? DEFAULT_MCP_TOOL_PROFILE;
   if (profile !== 'full') {
     const allowedTools = await getCachedToolList(workspaceFolder, instance.container!);
     const allowedNames = new Set(allowedTools.map((tool) => stripToolPrefix(instance.container!, tool.name)));
-    if (!allowedNames.has(stripped)) {
-      throw new McpToolError('FORBIDDEN', `Tool "${name}" is not available under toolProfile "${profile}".`);
-    }
+    assertToolAllowed(stripped, allowedNames, profile, name);
   }
 
   if ((Object.values(GENERIC_TOOL_NAMES) as string[]).includes(stripped)) {
@@ -636,6 +637,8 @@ async function dispatchTool(
           assertionRepairAuditLog: new FileAssertionRepairAuditLog(workspaceFolder),
           mcpMutationAuditLog: new FileMcpMutationAuditLog(workspaceFolder),
           auditSource: 'mcp',
+          mutationPreview: mcpCfg.mutationPreview,
+          maxOutputBytes: mcpCfg.maxOutputBytes,
           proposalRegistry: instance.proposalRegistry,
           ...(aiProvider ? { aiProvider } : {}),
         },
@@ -652,7 +655,18 @@ async function dispatchTool(
     }
   }
 
-  // Flat-mode encoded tool — resolve tokens and execute directly.
+  // Flat-mode encoded tool — execute directly, then cross the same boundary
+  // (redaction + summary projection + byte budget) as the generic tools.
+  const flatResult = await dispatchFlatTool(workspaceFolder, name, stripped, args);
+  return finalizeMcpResult(stripped, args, flatResult, { maxBytes: mcpCfg.maxOutputBytes });
+}
+
+async function dispatchFlatTool(
+  workspaceFolder: string,
+  name: string,
+  stripped: string,
+  args: Record<string, unknown>
+): Promise<unknown> {
   const parsed = parseMcpToolName(stripped);
   const container = createNodeContainer(workspaceFolder);
   try {
@@ -872,7 +886,7 @@ export async function createMcpRuntime(options: McpRuntimeOptions): Promise<McpR
     host,
     isRunning: false,
     runStore: new McpRunStore(),
-    proposalRegistry: new SharedProposalRegistry(),
+    proposalRegistry: new SharedProposalRegistry({ directory: proposalRegistryDirectory(options.workspaceFolder) }),
   };
 
   instances.set(instanceId, instance);
