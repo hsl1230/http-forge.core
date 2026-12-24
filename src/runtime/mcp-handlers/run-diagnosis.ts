@@ -145,6 +145,7 @@ export const runDiagnosisHandlers: McpToolHandler[] = [{
           results: diagnosticInputs,
           classifications,
           suite,
+          collections: services.collection,
           evidenceIdByFailure,
         });
       }

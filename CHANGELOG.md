@@ -5,6 +5,24 @@ All notable changes to @http-forge/core will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- Exported the run-history helpers `classifyFlakyRequests`, `resolveRunBaseline`, `listRunHistory`, `isBaselineCompatible` and `runFingerprint` (with `BaselineMetadata`, `FlakyRequestEvidence`, `RunHistoryEntry`) so the CLI can report flaky evidence.
+- `buildRunCascadeGroups` accepts an optional `collections` lookup (`CascadeRequestSource`).
+- `SharedProposalRegistry` option `recover` (default `true`). With `recover: false` (the CLI) loading never deletes expired files or resets an interrupted `applying` proposal, so reading proposals never writes.
+
+### Fixed
+
+- **Cascade grouping on saved suites:** suites loaded from disk carry only request references (`embeddedRequest` is filled in at run time), so `buildRunCascadeGroups` found no variable producers or consumers and never grouped anything. It now resolves each request from its collection when given `collections`; `diagnose_run` passes it.
+- **Proposals across processes:** `SharedProposalRegistry` read its directory only at startup, so a rejection or a new proposal written by another process (CLI, extension, workbench) went unseen and a rejected proposal could still be claimed and applied. `list`, `get`, `reject`, `claim` and `markApplied` now re-read the directory first; a newer record on disk wins, and expired decided records are dropped. Resetting an interrupted `applying` proposal to `pending` at startup is now saved with a new `updatedAt`.
+- **MCP profiles in flat tool mode:** generic tools (`list_collections`, `get_run_summary`, …) are hidden from `tools/list` in flat mode but stay callable; they were refused under every non-`full` profile. They are now judged by the profile itself, while flat per-request tools are still judged by the profile-filtered list.
+
+### Changed
+
+- `AGENTS.md` template tells agents to use `--agent` (redacted, bounded envelope with next actions) instead of `--json` on CLI commands, and adds an "MCP write safety" section. `AGENTS_MD_VERSION` bumped to 11, so existing v10 guides report stale and refresh on `refresh-agents-md --apply`.
+
 ## 1.3.0 - 2026-12-19
 
 ### Added

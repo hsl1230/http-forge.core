@@ -71,6 +71,13 @@ export interface SharedProposalRegistryOptions {
    * (tests and embedded hosts that do not want files).
    */
   directory?: string;
+  /**
+   * Run crash recovery on load: reset proposals left `applying` to
+   * `pending` and prune old decided ones. Default true (the MCP runtime).
+   * The CLI passes false so listing proposals never rewrites or deletes files
+   * while an MCP server may be applying one.
+   */
+  recover?: boolean;
 }
 
 /** Workspace location of the persisted proposal registry. */
@@ -86,10 +93,21 @@ export class SharedProposalRegistry {
   private readonly proposals = new Map<string, SharedProposalRecord>();
   private counter = 0;
   private readonly directory?: string;
+  private readonly recover: boolean;
 
   constructor(options: SharedProposalRegistryOptions = {}) {
     this.directory = options.directory;
-    if (this.directory) this.load();
+    this.recover = options.recover ?? true;
+    if (this.directory) this.load(this.recover);
+  }
+
+  /**
+   * Pick up changes another process (the CLI, a second MCP server) made since
+   * this one loaded, so a proposal rejected elsewhere is not applied here.
+   * The newer `updatedAt` wins.
+   */
+  private sync(): void {
+    if (this.directory) this.load(false);
   }
 
   register(input: SharedProposalInput): SharedProposalRecord {
@@ -113,11 +131,13 @@ export class SharedProposalRegistry {
   }
 
   /**
-   * Load persisted proposals. A proposal left in `applying` by an interrupted
-   * process returns to `pending`: its apply re-verifies the content hash, so
-   * retrying is safe. Unreadable or future-version files are skipped.
+   * Load persisted proposals. On the initial load, a proposal left in
+   * `applying` by an interrupted process returns to `pending`: its apply
+   * re-verifies the content hash, so retrying is safe. A later sync keeps
+   * `applying` as is, since another live process may be applying it.
+   * Unreadable or future-version files are skipped.
    */
-  private load(): void {
+  private load(initial: boolean): void {
     const dir = this.directory!;
     let names: string[];
     try {
@@ -133,16 +153,25 @@ export class SharedProposalRegistry {
         if (parsed.schemaVersion !== PROPOSAL_SCHEMA_VERSION || !parsed.record?.id) continue;
         const record = parsed.record;
         if ((record.state === 'applied' || record.state === 'rejected') && record.updatedAt < cutoff) {
-          fs.rmSync(file, { force: true });
+          if (initial) fs.rmSync(file, { force: true });
+          this.proposals.delete(record.id);
           continue;
         }
-        if (record.state === 'applying') record.state = 'pending';
-        this.proposals.set(record.id, record);
+        if (initial && record.state === 'applying') {
+          // Persist the reset so a later sync does not read `applying` back.
+          record.state = 'pending';
+          record.updatedAt = Date.now();
+          this.proposals.set(record.id, record);
+          this.persist(record);
+          continue;
+        }
+        const known = this.proposals.get(record.id);
+        if (!known || record.updatedAt >= known.updatedAt) this.proposals.set(record.id, record);
       } catch {
         // Skip a corrupt file rather than failing the whole MCP runtime.
       }
     }
-    this.counter = this.proposals.size;
+    this.counter = Math.max(this.counter, this.proposals.size);
   }
 
   private persist(record: SharedProposalRecord): void {
@@ -159,6 +188,7 @@ export class SharedProposalRegistry {
   }
 
   list(filter: SharedProposalListFilter = {}): SharedProposalRecord[] {
+    this.sync();
     return [...this.proposals.values()]
       .filter((p) => (!filter.kind || p.kind === filter.kind) && (!filter.state || p.state === filter.state))
       .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
@@ -166,11 +196,13 @@ export class SharedProposalRegistry {
   }
 
   get(id: string): SharedProposalRecord | undefined {
+    this.sync();
     const found = this.proposals.get(id);
     return found ? deepClone(found) : undefined;
   }
 
   reject(id: string, reason?: string): SharedProposalRecord | undefined {
+    this.sync();
     const record = this.proposals.get(id);
     if (!record || record.state !== 'pending') return undefined;
     record.state = 'rejected';
@@ -181,6 +213,7 @@ export class SharedProposalRegistry {
   }
 
   claim(id: string): SharedProposalRecord | undefined {
+    this.sync();
     const record = this.proposals.get(id);
     if (!record || record.state !== 'pending') return undefined;
     record.state = 'applying';
@@ -190,6 +223,7 @@ export class SharedProposalRegistry {
   }
 
   markApplied(id: string): SharedProposalRecord | undefined {
+    this.sync();
     const record = this.proposals.get(id);
     if (!record || (record.state !== 'pending' && record.state !== 'applying')) return undefined;
     record.state = 'applied';

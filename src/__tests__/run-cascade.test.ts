@@ -78,6 +78,37 @@ describe('A-07 cross-request cascade grouping', () => {
     expect(buildRunCascadeGroups({ results: input, classifications, suite: suiteWithTwoProducers })).toEqual([]);
   });
 
+  it('resolves requests from their collection when the suite was loaded from disk', () => {
+    // Persisted suites carry only request references; embeddedRequest is runtime-only.
+    const embedded = new Map(suite().nodes.map((node) => {
+      const request = (node as unknown as { request: { requestId: string; embeddedRequest: unknown } }).request;
+      return [request.requestId, request.embeddedRequest];
+    }));
+    const persisted = {
+      ...suite(),
+      nodes: suite().nodes.map((node) => {
+        const { embeddedRequest: _dropped, ...request } = (node as unknown as { request: Record<string, unknown> }).request;
+        return { type: 'request', request: { ...request, collectionId: 'c1' } };
+      }),
+    } as unknown as TestSuite;
+    const lookups: string[] = [];
+    const collections = {
+      findRequest: (collectionId: string, requestId: string) => {
+        lookups.push(`${collectionId}/${requestId}`);
+        return embedded.get(requestId);
+      },
+    };
+    const input = results();
+    const classifications = classifyRunFailures(input);
+
+    expect(buildRunCascadeGroups({ results: input, classifications, suite: persisted })).toEqual([]);
+    const groups = buildRunCascadeGroups({ results: input, classifications, suite: persisted, collections });
+    expect(groups).toHaveLength(1);
+    expect(groups[0].rootRequestId).toBe('login');
+    expect(groups[0].members.map((m) => m.requestId)).toEqual(['profile', 'orders']);
+    expect(lookups).toEqual(['c1/login', 'c1/profile', 'c1/orders']);
+  });
+
   it('returns no groups without suite dependency data', () => {
     const input = results();
     const classifications = classifyRunFailures(input);
