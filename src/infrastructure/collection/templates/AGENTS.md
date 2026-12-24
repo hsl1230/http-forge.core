@@ -32,10 +32,11 @@ This folder is the **HTTP Forge workspace root**. Do not create a nested `.http-
 
 ### Most-used commands
 ```
-http-forge run collection <name> --env <env> --json
-http-forge run suite <name> --json
-http-forge run request <name> --collection <ref> --json
-http-forge run collection <name> --env <env> --agent   # LLM-friendly JSON + next steps (all run modes)
+http-forge run collection <name> --env <env> --agent   # redacted, bounded JSON envelope + next steps
+http-forge run suite <name> --agent
+http-forge run request <name> --collection <ref> --agent
+# Agents: prefer --agent over --json on every machine-readable command (env, list, check, generate ...):
+# it adds the status/nextActions envelope, and only --agent redacts and bounds non-run output.
 http-forge discover --path <project> --output json
 http-forge generate-suite --path <project> --collection <ref> [--run]
 http-forge architect "intent" --apply
@@ -95,7 +96,7 @@ assets/suites/{suite-id}/blocks/*.block.json — external suite blocks
 2. **Discover** — scan backend source: `http-forge discover --path <project>` / MCP `create_request_from_endpoint`
 3. **Generate** — endpoints → requests/suites/flows: `http-forge generate-suite --path <project> --collection <ref>` / MCP `generate_test_suite`
 4. **Edit** — refine requests, bodies, assertions, environments (direct file edit, zero token cost)
-5. **Run** — execute: `http-forge run collection <name> --env <env> --json` / MCP `run_collection`
+5. **Run** — execute: `http-forge run collection <name> --env <env> --agent` / MCP `run_collection`
 6. **Report** — inspect results: `--include report` (HTML) / MCP `get_run_summary`, `explain_failure`
 7. **Fix** — heal assertions (`heal_assertions`), regenerate stale suites (`propose_update`), re-run
 
@@ -303,7 +304,7 @@ pm.test('Has required fields', () => {
 ### Generate a collection from an OpenAPI spec
 1. `http-forge import openapi spec.yaml --collection "My API"` (or MCP `scaffold_collection_from_openapi`)
 2. Review generated requests in `assets/collections/{slug}/`
-3. Run: `http-forge run collection "My API" --env dev --json`
+3. Run: `http-forge run collection "My API" --env dev --agent`
 
 ### Generate tests for a discovered backend
 1. `http-forge discover --path ./backend --output json` (see endpoints)
@@ -332,7 +333,7 @@ pm.test('Has id', () => pm.expect(pm.response.json()).to.have.property('id'));
 3. Use `pm.response.json()` to parse, `pm.expect().to.equal()` for values
 
 ### Fix a failing request
-1. Run: `http-forge run request <name> --collection <ref> --json`
+1. Run: `http-forge run request <name> --collection <ref> --agent`
 2. Check status, headers, body in output
 3. MCP: `explain_failure` for AI root-cause analysis
 4. MCP: `heal_assertions` to auto-fix broken assertions
@@ -341,7 +342,7 @@ pm.test('Has id', () => pm.expect(pm.response.json()).to.have.property('id'));
 ### Generate a test suite from discovered endpoints
 1. `http-forge generate-suite --path ./backend --collection "My API"`
 2. Review `assets/suites/{suite-id}/suite.json` (and any `scripts/`/`blocks/`)
-3. Run: `http-forge run suite <name> --json`
+3. Run: `http-forge run suite <name> --agent`
 4. Add assertions to request `post-response.js` files
 
 ---
@@ -352,7 +353,7 @@ pm.test('Has id', () => pm.expect(pm.response.json()).to.have.property('id'));
 
 | Situation | Use |
 |---|---|
-| CLI installed + shell access | CLI (lower token cost) |
+| CLI installed + shell access allowed by the user | CLI (lower token cost) |
 | No CLI or no shell | MCP tools |
 | Short run with optional wait | MCP run tool with `waitMs` (server cap 10,000 ms); timeout returns a `runId` |
 | Async / long-running | MCP with `async: true`, poll `get_run_status` |
@@ -372,6 +373,13 @@ See Quick Reference above for the full list. Add `--include report` for HTML rep
 - **Design:** `design_api_from_intent`
 - **Skills & structure:** `list_skills`, `get_skill`, `suggest_structural_improvements`, `apply_structural_improvements`
 - **Management:** `list_collections`, `list_requests`, `get_request`, `create_request`, `update_request`, `create_suite`, `add_suite_requests`
+
+### MCP write safety
+- **Profiles:** the server exposes only the tools of `mcp.toolProfile` (default `execution`: read, run, diagnose; no writes). Write tools appear only under `author`, `maintain` or `full`; calling a tool outside the profile returns `FORBIDDEN`. Do not ask to widen the profile to get around a refusal — report it to the user.
+- **Previews:** call a write tool with `dryRun: true` first, show the user the diff, then repeat the call with the returned `previewHash`. A missing hash returns `NEEDS_APPROVAL`; a stale hash (the target changed since the preview) is rejected — preview again. Deletes also need `confirm: true`.
+- **Proposals:** `propose_update` and similar tools only record proposals; a human applies or rejects them.
+- **Bounded results:** large results come back with `truncated: true` and a `nextActions` hint; follow it (for example `detail: "summary"`) instead of retrying the same call.
+- **Shell access:** if you can run the CLI or edit files, you are outside these MCP safeguards. Only do so when the user has allowed shell access, and still show the change before writing.
 
 ### Reports
 - CLI: `--include report` (HTML) or `--reporter junit` (JUnit XML)

@@ -94,17 +94,37 @@ function requestReferenceText(request: unknown, result?: RunDiagnosticResult): s
   return '';
 }
 
-function collectSuiteRequestNodes(suite: TestSuite | undefined): RequestNodeInfo[] {
+/** Looks up a collection request (url, headers, body, auth, scripts) by id. */
+export interface CascadeRequestSource {
+  findRequest(collectionId: string, requestId: string): unknown;
+}
+
+function collectSuiteRequestNodes(suite: TestSuite | undefined, collections?: CascadeRequestSource): RequestNodeInfo[] {
   if (!suite) return [];
   const out: RequestNodeInfo[] = [];
   let order = 0;
+  // Suites loaded from disk carry only request references; `embeddedRequest`
+  // is filled in at run time. Resolve the request from its collection so the
+  // grouping sees the same scripts and `{{variable}}` references the run used.
+  const resolveRequest = (request: Record<string, unknown>): Record<string, unknown> => {
+    if (request.embeddedRequest && typeof request.embeddedRequest === 'object') {
+      return request.embeddedRequest as Record<string, unknown>;
+    }
+    if (!collections || typeof request.collectionId !== 'string' || typeof request.requestId !== 'string') return {};
+    try {
+      const found = collections.findRequest(request.collectionId, request.requestId);
+      return found && typeof found === 'object' ? found as Record<string, unknown> : {};
+    } catch {
+      return {};
+    }
+  };
   const walk = (nodes: unknown[] | undefined, pendingScripts: string[] = []) => {
     for (const raw of nodes ?? []) {
       if (!raw || typeof raw !== 'object') continue;
       const node = raw as Record<string, unknown>;
       if (node.type === 'request') {
         const request = (node.request ?? {}) as Record<string, unknown>;
-        const embedded = (request.embeddedRequest ?? {}) as Record<string, unknown>;
+        const embedded = resolveRequest(request);
         const scripts = (embedded.scripts ?? {}) as Record<string, unknown>;
         const scriptWrites = [
           ...pendingScripts,
@@ -148,14 +168,17 @@ function collectSuiteRequestNodes(suite: TestSuite | undefined): RequestNodeInfo
 /**
  * Build cascade groups for a set of diagnosed failures. `suite` is optional;
  * without suite scripts/order no edges are inferred and no groups are returned.
+ * Pass `collections` for suites loaded from disk, whose request nodes do not
+ * carry the request's scripts and URL.
  */
 export function buildRunCascadeGroups(input: {
   results: RunDiagnosticResult[];
   classifications: RunFailureClassification[];
   suite?: TestSuite;
+  collections?: CascadeRequestSource;
   evidenceIdByFailure?: Map<string, string[]>;
 }): RunCascadeGroup[] {
-  const nodes = collectSuiteRequestNodes(input.suite);
+  const nodes = collectSuiteRequestNodes(input.suite, input.collections);
   if (nodes.length === 0 || input.classifications.length < 2) return [];
   const orderByRequestId = new Map<string, number>();
   const producesByRequest = new Map<string, string[]>();

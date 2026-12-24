@@ -36,7 +36,7 @@ export type { PlatformAdapters, ServiceIdentifier } from './di';
 export { countRequests, decodeFolderPath, encodeFolderName, enumerateFolders, flattenRequests, normalizeFolderInput } from './runtime/mcp-collection-utils';
 export type { FlatRequest } from './runtime/mcp-collection-utils';
 export { applyMcpBodyTruncation, CACHE_BUSTING_TOOLS, dispatchGenericTool, finalizeMcpResult } from './runtime/mcp-dispatcher';
-export { applyToolProfile, assertToolAllowed, DEFAULT_MCP_TOOL_PROFILE } from './runtime/mcp-tool-profiles';
+export { applyToolProfile, assertToolAllowed, DEFAULT_MCP_TOOL_PROFILE, isGenericToolInProfile } from './runtime/mcp-tool-profiles';
 export type { McpDispatchServices, McpRunCallbacks } from './runtime/mcp-dispatcher';
 export { buildPromptResult, MCP_PROMPTS } from './runtime/mcp-prompts';
 export { findOpenApiResponseSchema, loadOpenApiSpecFile, validateResponseAgainstSchema, validateResponseAgainstSpec } from './infrastructure/contract/response-contract';
@@ -256,10 +256,12 @@ export type { EnhanceCollectionOptions, EnhanceCollectionService, EnhanceProgres
 export { classifyRequestFailure, classifyRunFailures } from './infrastructure/analysis/run-diagnostics';
 export { buildRunFailureClusters, getRunFailureNextAction } from './infrastructure/analysis/run-failure-clusters';
 export { buildRunCascadeGroups } from './infrastructure/analysis/run-cascade';
-export type { CascadeDependency, CascadeGroupMember, RunCascadeGroup } from './infrastructure/analysis/run-cascade';
+export type { CascadeDependency, CascadeGroupMember, CascadeRequestSource, RunCascadeGroup } from './infrastructure/analysis/run-cascade';
 export type { RunFailureCluster } from './infrastructure/analysis/run-failure-clusters';
 export { comparePersistedRuns } from './infrastructure/analysis/run-comparison';
 export type { ComparePersistedRunsOptions } from './infrastructure/analysis/run-comparison';
+export { classifyFlakyRequests, isBaselineCompatible, listRunHistory, resolveRunBaseline, runFingerprint } from './infrastructure/analysis/run-history';
+export type { BaselineMetadata, FlakyRequestEvidence, RunHistoryEntry } from './infrastructure/analysis/run-history';
 export type {
     RunDiagnosticAssertion,
     RunDiagnosticResult,

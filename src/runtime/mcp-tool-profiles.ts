@@ -10,6 +10,7 @@
 
 import type { McpToolProfile } from '../infrastructure/config';
 import { McpToolError } from './mcp-errors';
+import { buildGenericTools } from './mcp-tool-schemas';
 
 type ToolLike = {
   name: string;
@@ -111,9 +112,27 @@ export function applyToolProfile<T extends ToolLike>(tools: T[], profile: McpToo
 /** The profile used when the config does not set a valid one. */
 export const DEFAULT_MCP_TOOL_PROFILE: McpToolProfile = 'execution';
 
+let genericToolDefs: Map<string, ToolLike> | undefined;
+
+/**
+ * Whether a generic (argument-selected) tool is part of a profile. Generic
+ * tools are judged by the profile itself, not by the current tool list: flat
+ * and execution-only tool modes leave them out of tools/list to save tokens,
+ * but they stay callable.
+ */
+export function isGenericToolInProfile(bareName: string, profile: McpToolProfile): boolean {
+  if (profile === 'full') return true;
+  genericToolDefs ??= new Map(buildGenericTools('', [], []).map((tool) => [tool.name, tool]));
+  const tool = genericToolDefs.get(bareName);
+  return tool !== undefined && applyToolProfile([tool], profile).length === 1;
+}
+
 /**
  * Reject a tools/call for a tool the active profile does not expose. Shared by
  * the core runtime and the VS Code extension so both enforce the same rule.
+ * Generic tools are checked against the profile; flat run tools must be in
+ * `allowedBareNames` (the profile-filtered tool list), so excluded
+ * collections and suites stay unreachable.
  */
 export function assertToolAllowed(
   bareName: string,
@@ -122,6 +141,7 @@ export function assertToolAllowed(
   displayName = bareName,
 ): void {
   if (profile === 'full' || allowedBareNames.has(bareName)) return;
+  if (isGenericToolInProfile(bareName, profile)) return;
   throw new McpToolError(
     'FORBIDDEN',
     `Tool "${displayName}" is not available under toolProfile "${profile}". ` +

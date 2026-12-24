@@ -1,3 +1,6 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import { SharedProposalRegistry, proposalHashOf } from '../infrastructure/proposals/shared-proposal-registry';
 import { GENERIC_TOOL_NAMES } from '../runtime/mcp-tool-names';
@@ -126,5 +129,63 @@ describe('C-04 shared AI proposal lifecycle', () => {
     } as never) as Record<string, unknown>;
     expect(applied.applied).toBeGreaterThan(0);
     expect(registry.get(proposal.id)?.state).toBe('applied');
+  });
+});
+
+describe('shared proposal registry across processes', () => {
+  function tempDir(): string {
+    return fs.mkdtempSync(path.join(os.tmpdir(), 'hf-proposals-'));
+  }
+
+  it('sees a rejection made by another process and refuses to claim it', () => {
+    const dir = tempDir();
+    try {
+      const mcp = new SharedProposalRegistry({ directory: dir });
+      const proposal = mcp.register({
+        kind: 'structural_improvement',
+        target: { collectionId: 'c1' },
+        preview: 'Rename duplicate',
+        artifact: [{ type: 'rename', targetId: 'r2', proposedValue: 'Get User 2' }],
+      });
+      const cli = new SharedProposalRegistry({ directory: dir });
+      expect(cli.reject(proposal.id, 'not wanted')?.state).toBe('rejected');
+
+      expect(mcp.get(proposal.id)?.state).toBe('rejected');
+      expect(mcp.claim(proposal.id)).toBeUndefined();
+      expect(mcp.list({ state: 'pending' })).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('lists proposals another process registered after this one loaded', () => {
+    const dir = tempDir();
+    try {
+      const cli = new SharedProposalRegistry({ directory: dir });
+      const mcp = new SharedProposalRegistry({ directory: dir });
+      const proposal = mcp.register({
+        kind: 'structural_improvement',
+        target: { collectionId: 'c1' },
+        preview: 'Reorder',
+        artifact: [],
+      });
+      expect(cli.list().map((p) => p.id)).toEqual([proposal.id]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps another live process\'s in-flight apply instead of resetting it to pending', () => {
+    const dir = tempDir();
+    try {
+      const mcp = new SharedProposalRegistry({ directory: dir });
+      const proposal = mcp.register({ kind: 'structural_improvement', target: { collectionId: 'c1' }, preview: 'x', artifact: [] });
+      const cli = new SharedProposalRegistry({ directory: dir });
+      expect(mcp.claim(proposal.id)?.state).toBe('applying');
+      expect(cli.get(proposal.id)?.state).toBe('applying');
+      expect(cli.claim(proposal.id)).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

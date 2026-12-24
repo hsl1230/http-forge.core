@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildMcpToolList } from '../runtime/mcp-tool-builder';
-import { applyToolProfile, assertToolAllowed, DEFAULT_MCP_TOOL_PROFILE } from '../runtime/mcp-tool-profiles';
+import { applyToolProfile, assertToolAllowed, DEFAULT_MCP_TOOL_PROFILE, isGenericToolInProfile } from '../runtime/mcp-tool-profiles';
 import { DEFAULT_CONFIG } from '../infrastructure/config';
 
 const config = (toolProfile: string) => ({
@@ -68,6 +68,20 @@ describe('B-07 MCP tool profiles', () => {
     expect(() => assertToolAllowed('delete_suite', new Set(['run_suite']), 'execution')).toThrow(/toolProfile "execution".*mcp\.toolProfile/);
     expect(() => assertToolAllowed('run_suite', new Set(['run_suite']), 'execution')).not.toThrow();
     expect(() => assertToolAllowed('delete_suite', new Set(), 'full')).not.toThrow();
+  });
+
+  it('judges generic tools by the profile even when the tool list leaves them out (flat mode)', () => {
+    // Flat mode lists only per-request tools; generic tools stay callable within the profile.
+    const flatList = new Set(['request__c1__r1']);
+    expect(() => assertToolAllowed('list_collections', flatList, 'execution')).not.toThrow();
+    expect(() => assertToolAllowed('get_run_summary', flatList, 'execution')).not.toThrow();
+    expect(() => assertToolAllowed('list_collections', flatList, 'read-only')).not.toThrow();
+    expect(() => assertToolAllowed('update_request', flatList, 'execution')).toThrow(/FORBIDDEN|toolProfile/);
+    expect(() => assertToolAllowed('update_request', flatList, 'read-only')).toThrow(/toolProfile/);
+    expect(() => assertToolAllowed('update_request', flatList, 'author')).not.toThrow();
+    // Flat tools are still judged by the list, so an excluded collection stays unreachable.
+    expect(() => assertToolAllowed('request__hidden__r1', flatList, 'execution')).toThrow(/toolProfile/);
+    expect(isGenericToolInProfile('not_a_tool', 'execution')).toBe(false);
   });
 
   it('defaults to the execution profile when the config does not choose one', () => {
