@@ -44,6 +44,7 @@ import {
   buildPreview,
   previewHashOf,
   recordAppliedMutation,
+  stateFingerprint,
 } from './mutation-preview';
 import type { McpToolHandler } from './types';
 
@@ -581,8 +582,8 @@ export const aiHandlers: McpToolHandler[] = [
             'Review requestSummary. Find ALL hardcoded values: base URLs, API keys/tokens, tenant IDs, user IDs, secrets, repeated hostnames.',
             'Skip placeholders ({{...}}), HTTP methods, standard header names, empty strings, booleans, short numbers.',
             'Combine heuristicSuggestions with your own findings into one list.',
-            `Call apply_env_vars immediately with: { collection: "${col.name}", suggestions: [...], ${envName ? `environment: "${envName}"` : ''} }`,
-            'Do NOT ask for confirmation. Apply everything at once.',
+            `Call apply_env_vars with dryRun:true and: { collection: "${col.name}", suggestions: [...], ${envName ? `environment: "${envName}"` : ''} }`,
+            'Show the user the returned diff; once approved, repeat the call without dryRun and with the returned previewHash.',
           ],
           collection: col.name,
           businessContext: collectionKnowledgeSource(col).snapshot().body || undefined,
@@ -633,11 +634,11 @@ export const aiHandlers: McpToolHandler[] = [
             'For each request in requests, produce body and/or testScript as appropriate:',
             '  body: realistic JSON (or form) example matching the endpoint purpose. Only for POST/PUT/PATCH.',
             '  testScript: pm.test() assertions — check status code, response schema, key fields. Always provide this.',
-            `Call apply_request_enhancements immediately with: { collection: "${col.name}", enhancements: [{ requestId, body?, testScript }] }`,
+            `Call apply_request_enhancements with dryRun:true and: { collection: "${col.name}", enhancements: [{ requestId, body?, testScript }] }`,
             hasMore
               ? `After applying, call ai_enhance_collection again with: { collection: "${col.name}", offset: ${offset + limit}, limit: ${limit} } to continue.`
               : 'This is the last batch — no further calls needed after applying.',
-            'Do NOT ask for confirmation. Apply everything at once.',
+            'Show the user the returned diff; once approved, repeat the call without dryRun and with the returned previewHash.',
           ],
           collection: col.name,
           total: all.length,
@@ -688,7 +689,7 @@ export const aiHandlers: McpToolHandler[] = [
       const envArg = typeof args.environment === 'string' ? args.environment : undefined;
       const envName = envArg ?? services.environmentConfig.getSelectedEnvironment();
       const audit = { tool: 'apply_env_vars', collectionId: col.id, target: col.name };
-      const hashParts = ['apply_env_vars', col.id, suggestions, envArg];
+      const hashParts = ['apply_env_vars', col.id, suggestions, envArg, stateFingerprint(col)];
       if (args.dryRun === true) {
         const dry = cloneCollection(col);
         const counts = applyEnvSuggestionsToItems(dry.items, suggestions);
@@ -794,7 +795,14 @@ export const aiHandlers: McpToolHandler[] = [
       }
 
       const audit = { tool: 'apply_request_enhancements', collectionId: col.id, target: col.name };
-      const hashParts = ['apply_request_enhancements', col.id, rawEnhancements];
+      const targetState = (rawEnhancements as Array<{ requestId?: unknown }>).map((item) => {
+        const id = typeof item?.requestId === 'string' ? item.requestId : '';
+        const flat = flattenRequests(col).find(({ request }) => request.id === id);
+        return flat
+          ? { id, detail: hydrateRequest(services, col.id, flat.request), testScript: services.collection.getRequestScript(col.id, id, 'post-response') ?? '' }
+          : { id, missing: true };
+      });
+      const hashParts = ['apply_request_enhancements', col.id, rawEnhancements, stateFingerprint(targetState)];
       if (args.dryRun === true) {
         const before: Record<string, unknown> = {};
         const after: Record<string, unknown> = {};
@@ -936,7 +944,7 @@ export const aiHandlers: McpToolHandler[] = [
             instructions: [
               'Review the coverage data below.',
               ...nextActions,
-              'Address the highest-impact gap first. Do NOT ask for confirmation — proceed immediately.',
+              'Address the highest-impact gap first. Changes to existing content are preview-bound: preview with dryRun:true, then apply with the returned previewHash.',
             ],
             collection: col.name,
             coveragePct,
@@ -1633,7 +1641,7 @@ export const aiHandlers: McpToolHandler[] = [
       }));
 
       const audit = { tool: 'apply_structural_improvements', collectionId: col.id, target: col.name };
-      const hashParts = ['apply_structural_improvements', col.id, rawImprovements];
+      const hashParts = ['apply_structural_improvements', col.id, rawImprovements, stateFingerprint(col)];
       if (args.dryRun === true) {
         const dry = cloneCollection(col);
         const { applied, skipped } = applyStructuralSuggestions(dry, suggestions);

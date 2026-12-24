@@ -15,6 +15,7 @@ import {
   buildPreview,
   previewHashOf,
   recordAppliedMutation,
+  stateFingerprint,
   validationFromErrors,
 } from './mutation-preview';
 import type { McpToolHandler } from './types';
@@ -77,9 +78,10 @@ export const requestHandlers: McpToolHandler[] = [
       if (typeof args.description === 'string') updates.description = args.description;
       const dryRun = args.dryRun === true;
       const target = { collection: col.name, request: req.name };
+      const detail = hydrateRequest(services, col.id, req);
+      const hashParts = ['update_request', col.id, req.id, updates, stateFingerprint(detail)];
 
       if (dryRun) {
-        const detail = hydrateRequest(services, col.id, req);
         const before: Record<string, unknown> = {};
         const after: Record<string, unknown> = {};
         for (const key of Object.keys(updates) as Array<keyof typeof updates>) {
@@ -90,7 +92,7 @@ export const requestHandlers: McpToolHandler[] = [
           target,
           before,
           after,
-          hashParts: ['update_request', col.id, req.id, updates],
+          hashParts,
         }), {
           summary: `Preview only: update_request would change request "${req.name}". No changes were written.`,
           artifacts: [],
@@ -100,7 +102,7 @@ export const requestHandlers: McpToolHandler[] = [
         });
       }
 
-      const previewHash = previewHashOf(['update_request', col.id, req.id, updates]);
+      const previewHash = previewHashOf(hashParts);
       await assertPreviewFresh(args, previewHash, services, { tool: 'update_request', collectionId: col.id, requestId: req.id, target: req.name });
       await services.collection.updateRequest(col.id, req.id, updates);
       await recordAppliedMutation(services, { tool: 'update_request', collectionId: col.id, requestId: req.id, target: req.name }, previewHash, typeof args.previewHash === 'string' && args.previewHash === previewHash);
@@ -120,14 +122,15 @@ export const requestHandlers: McpToolHandler[] = [
       const col = resolveCollectionByLabel(args.collection, collections);
       const req = resolveRequestByLabel(args.request, col);
       const target = { collection: col.name, request: req.name };
-      const previewHash = previewHashOf(['delete_request', col.id, req.id, req.name]);
+      const hashParts = ['delete_request', col.id, req.id, req.name, stateFingerprint(hydrateRequest(services, col.id, req))];
+      const previewHash = previewHashOf(hashParts);
       const audit = { tool: 'delete_request', collectionId: col.id, requestId: req.id, target: req.name };
 
       if (args.dryRun === true) {
         return buildDeletePreview({
           target,
           removed: { id: req.id, name: req.name, method: req.method, url: req.url },
-          hashParts: ['delete_request', col.id, req.id, req.name],
+          hashParts,
         });
       }
       if (args.confirm !== true) throw badRequest('"confirm" must be true to delete a request');
@@ -177,7 +180,7 @@ export const requestHandlers: McpToolHandler[] = [
         });
       }
       const previewHash = previewHashOf(hashParts);
-      await assertPreviewFresh(args, previewHash, services, audit);
+      await assertPreviewFresh(args, previewHash, services, audit, { additive: current.trim() === '' });
       await services.collection.setRequestScript(col.id, req.id, phase, args.script);
       await recordAppliedMutation(services, audit, previewHash, args.previewHash === previewHash);
       return {
@@ -213,8 +216,8 @@ export const requestHandlers: McpToolHandler[] = [
         return item?.id ?? nameOrId;
       });
       const audit = { tool: 'reorder_collection_items', collectionId: col.id, target: parentId ?? col.name };
-      const hashParts = ['reorder_collection_items', col.id, parentId, resolvedIds];
       const beforeOrder = allItems.map((i) => ({ id: i.id, name: i.name }));
+      const hashParts = ['reorder_collection_items', col.id, parentId, resolvedIds, beforeOrder];
       const orderedIds = [
         ...resolvedIds.filter((id) => allItems.some((i) => i.id === id)),
         ...allItems.filter((i) => !resolvedIds.includes(i.id)).map((i) => i.id),

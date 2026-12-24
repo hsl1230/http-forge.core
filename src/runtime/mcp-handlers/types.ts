@@ -11,7 +11,12 @@ import type { SharedProposalRegistry } from '../../infrastructure/proposals/shar
 import type { McpRunStore } from '../mcp-run-store';
 import type { GenericToolName } from '../mcp-tool-schemas';
 
+import type { McpMutationPreviewMode } from '../../infrastructure/config';
+
 export type McpAuditSource = 'extension' | 'cli' | 'mcp';
+
+/** `required`: update/delete tools refuse to write without a matching previewHash. */
+export type { McpMutationPreviewMode };
 
 export type AssertionRepairAuditEvent = {
   type: 'proposal_created' | 'apply_authorized' | 'apply_rejected' | 'apply_completed';
@@ -46,7 +51,7 @@ export type McpMutationAuditEvent = {
   previewHash?: string;
   expectedPreviewHash?: string;
   boundToPreview?: boolean;
-  reason?: 'stale-preview' | 'proposal-rejected';
+  reason?: 'stale-preview' | 'preview-required' | 'proposal-rejected';
   source?: McpAuditSource;
   actor?: string;
   summary?: string;
@@ -92,7 +97,15 @@ export interface McpDispatchServices {
   mcpMutationAuditLog?: IMcpMutationAuditLog;
   /** Which host is calling the shared dispatcher; recorded in audit events. */
   auditSource?: McpAuditSource;
-  /** C-04 shared proposal registry (in-memory per MCP runtime). */
+  /**
+   * Whether update/delete tools require a `previewHash` from a prior dryRun.
+   * Defaults to `required`; `optional` restores the legacy behaviour where a
+   * write without a hash is accepted (a supplied hash is still checked).
+   */
+  mutationPreview?: McpMutationPreviewMode;
+  /** Byte ceiling for one serialized result (`mcp.maxOutputBytes`); defaults to 64 KiB. */
+  maxOutputBytes?: number;
+  /** C-04 shared proposal registry (persisted when the runtime supplies a workspace store). */
   proposalRegistry?: SharedProposalRegistry;
 }
 

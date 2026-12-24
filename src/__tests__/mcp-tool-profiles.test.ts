@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildMcpToolList } from '../runtime/mcp-tool-builder';
+import { applyToolProfile, assertToolAllowed, DEFAULT_MCP_TOOL_PROFILE } from '../runtime/mcp-tool-profiles';
+import { DEFAULT_CONFIG } from '../infrastructure/config';
 
 const config = (toolProfile: string) => ({
   toolMode: 'drilldown',
@@ -30,12 +32,47 @@ describe('B-07 MCP tool profiles', () => {
     expect(diagnose).not.toContain('update_request');
     expect(new Set(diagnose).size).toBe(diagnose.length);
 
+    expect(diagnose).not.toContain('apply_assertion_repair');
+
     const maintain = buildMcpToolList([], [], config('maintain')).map((t) => t.name);
-    expect(maintain).toEqual(expect.arrayContaining(['update_request', 'check_drift', 'qa_api', 'diagnose_run']));
+    expect(maintain).toEqual(expect.arrayContaining(['check_drift', 'propose_update', 'review_suite', 'diagnose_run', 'run_request']));
+    expect(new Set(maintain).size).toBe(maintain.length);
 
     const author = buildMcpToolList([], [], config('author')).map((t) => t.name);
-    expect(author).toEqual(expect.arrayContaining(['update_request', 'create_request', 'design_api_from_intent']));
+    expect(author).toEqual(expect.arrayContaining(['update_request', 'create_request', 'design_api_from_intent', 'apply_assertion_repair']));
     expect(author).not.toContain('run_suite');
     expect(new Set(author).size).toBe(author.length);
+  });
+
+  it('keeps maintain report-only: no definition writes or applies', () => {
+    const maintain = buildMcpToolList([], [], config('maintain')).map((t) => t.name);
+    const writers = maintain.filter((name) =>
+      /^(create|update|delete|rename|duplicate|set|unset|remove|move|reorder|add|apply)_/.test(name)
+      || ['qa_api', 'generate_test_suite', 'generate_workflow', 'design_api_from_intent', 'scaffold_collection_from_openapi'].includes(name));
+    expect(writers).toEqual([]);
+  });
+
+  it('exposes flat-mode run tools only to profiles that can execute', () => {
+    const tools = [
+      { name: 'request__c1__r1' }, { name: 'collection__c1' }, { name: 'folder__c1__f' }, { name: 'suite__s1' },
+      { name: 'acme_request__c1__r1' }, { name: 'update_request' },
+    ];
+    const names = (profile: string) => applyToolProfile(tools, profile as never).map((t) => t.name);
+    expect(names('execution')).toEqual(['request__c1__r1', 'collection__c1', 'folder__c1__f', 'suite__s1', 'acme_request__c1__r1']);
+    expect(names('diagnose')).toEqual(names('execution'));
+    expect(names('author')).toEqual(['update_request']);
+    expect(names('read-only')).toEqual([]);
+  });
+
+  it('rejects calls outside the active profile with an actionable FORBIDDEN error', () => {
+    expect(() => assertToolAllowed('delete_suite', new Set(['run_suite']), 'execution')).toThrow(/toolProfile "execution".*mcp\.toolProfile/);
+    expect(() => assertToolAllowed('run_suite', new Set(['run_suite']), 'execution')).not.toThrow();
+    expect(() => assertToolAllowed('delete_suite', new Set(), 'full')).not.toThrow();
+  });
+
+  it('defaults to the execution profile when the config does not choose one', () => {
+    expect(DEFAULT_MCP_TOOL_PROFILE).toBe('execution');
+    expect(DEFAULT_CONFIG.mcp?.toolProfile).toBe('execution');
+    expect(DEFAULT_CONFIG.mcp?.mutationPreview).toBe('required');
   });
 });

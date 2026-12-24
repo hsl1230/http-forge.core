@@ -146,11 +146,11 @@ function truncateMcpBodyField(raw: unknown, include: string[]): unknown {
   if (include.includes('fullBody') || raw == null) return raw;
   const str = typeof raw === 'string' ? raw : JSON.stringify(raw);
   if (str.length <= MCP_MAX_BODY_CHARS) return raw;
-  let excerpt: unknown;
-  try { excerpt = JSON.parse(str.slice(0, MCP_MAX_BODY_CHARS)); } catch { excerpt = str.slice(0, MCP_MAX_BODY_CHARS); }
+  // A prefix of serialized JSON is almost never valid JSON, so the excerpt is
+  // always the raw text prefix; the agent sees exactly what was cut.
   return {
     _truncated: true,
-    excerpt,
+    excerpt: str.slice(0, MCP_MAX_BODY_CHARS),
     totalLength: str.length,
     hint: 'Body truncated. Pass include:["fullBody"] to get the complete body, or include:["report"] (collection/suite runs only) to generate an HTML report with full details.',
   };

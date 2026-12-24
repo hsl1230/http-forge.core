@@ -1,5 +1,5 @@
 /**
- * Environment management tool handlers — list/create/delete environments and
+ * Environment management tool handlers â€” list/create/delete environments and
  * set/unset variables and globals.
  */
 
@@ -11,8 +11,19 @@ import {
   buildPreview,
   previewHashOf,
   recordAppliedMutation,
+  stateFingerprint,
 } from './mutation-preview';
 import type { McpToolHandler } from './types';
+
+/**
+ * Variable values may be secrets, and key names such as `token` inside a
+ * preview's before/after maps are not key-redacted at the MCP boundary, so a
+ * preview reports only whether a value is present. The hash still binds to
+ * the actual value through stateFingerprint().
+ */
+function presenceOf(value: string | undefined): string {
+  return value === undefined ? '(unset)' : '(set)';
+}
 
 export const environmentManagementHandlers: McpToolHandler[] = [
   {
@@ -72,17 +83,18 @@ export const environmentManagementHandlers: McpToolHandler[] = [
         ? args.variables as Record<string, string>
         : {});
       const audit = { tool: 'create_environment', target: name };
-      const hashParts = ['create_environment', name, vars];
+      const existing = services.environmentConfig.getAllEnvironments().map((e) => e.name);
+      const hashParts = ['create_environment', name, vars, existing];
       if (args.dryRun === true) {
         return buildPreview({
           target: { environment: name },
-          before: { environments: services.environmentConfig.getAllEnvironments().map((e) => e.name) },
+          before: { environments: existing },
           after: { environment: name, variables: vars },
           hashParts,
         });
       }
       const previewHash = previewHashOf(hashParts);
-      await assertPreviewFresh(args, previewHash, services, audit);
+      await assertPreviewFresh(args, previewHash, services, audit, { additive: !existing.includes(name) });
       await services.environmentConfig.createEnvironment(name);
       // Optionally set initial variables
       if (args.variables && typeof args.variables === 'object') {
@@ -104,9 +116,9 @@ export const environmentManagementHandlers: McpToolHandler[] = [
       const envName = typeof args.environment === 'string' ? args.environment.trim() : '';
       if (!envName) throw badRequest('"environment" is required');
       const audit = { tool: 'delete_environment', target: envName };
-      const hashParts = ['delete_environment', envName];
+      const env = services.environmentConfig.getAllEnvironments().find((e) => e.name === envName);
+      const hashParts = ['delete_environment', envName, stateFingerprint(env?.variables ?? null)];
       if (args.dryRun === true) {
-        const env = services.environmentConfig.getAllEnvironments().find((e) => e.name === envName);
         return buildDeletePreview({
           target: { environment: envName },
           removed: { name: envName, variableKeys: env ? Object.keys(env.variables ?? {}) : [] },
@@ -135,17 +147,18 @@ export const environmentManagementHandlers: McpToolHandler[] = [
           : services.environmentConfig.getSelectedEnvironment();
       const scope = args.scope === 'permanent' ? 'permanent' : 'session';
       const audit = { tool: 'set_environment_variable', target: `${envName}:${key}` };
-      const hashParts = ['set_environment_variable', envName, key, value, scope];
+      const current = services.environmentConfig.getResolvedEnvironment(envName)?.variables?.[key];
+      const hashParts = ['set_environment_variable', envName, key, value, scope, stateFingerprint(current ?? null)];
       if (args.dryRun === true) {
         return buildPreview({
           target: { environment: envName, key, scope },
-          before: { [key]: '' },
+          before: { [key]: presenceOf(current) },
           after: { [key]: value },
           hashParts,
         });
       }
       const previewHash = previewHashOf(hashParts);
-      await assertPreviewFresh(args, previewHash, services, audit);
+      await assertPreviewFresh(args, previewHash, services, audit, { additive: current === undefined });
       if (scope === 'permanent') {
         const shared = services.environmentConfig.getSharedConfig();
         if (shared) {
@@ -173,12 +186,12 @@ export const environmentManagementHandlers: McpToolHandler[] = [
           ? args.environment.trim()
           : services.environmentConfig.getSelectedEnvironment();
       const audit = { tool: 'unset_environment_variable', target: `${envName}:${key}` };
-      const hashParts = ['unset_environment_variable', envName, key];
+      const current = services.environmentConfig.getResolvedEnvironment(envName)?.variables?.[key];
+      const hashParts = ['unset_environment_variable', envName, key, stateFingerprint(current ?? null)];
       if (args.dryRun === true) {
-        const resolved = services.environmentConfig.getResolvedEnvironment(envName);
         return buildDeletePreview({
           target: { environment: envName, key },
-          removed: { [key]: resolved?.variables?.[key] ?? '' },
+          removed: { [key]: presenceOf(current) },
           hashParts: hashParts,
         });
       }
@@ -198,17 +211,18 @@ export const environmentManagementHandlers: McpToolHandler[] = [
       if (!key) throw badRequest('"key" is required');
       const scope = args.scope === 'permanent' ? 'permanent' : 'session';
       const audit = { tool: 'set_global_variable', target: key };
-      const hashParts = ['set_global_variable', key, value, scope];
+      const current = services.environmentConfig.getGlobalVariable(key);
+      const hashParts = ['set_global_variable', key, value, scope, stateFingerprint(current ?? null)];
       if (args.dryRun === true) {
         return buildPreview({
           target: { global: key, scope },
-          before: { [key]: '' },
+          before: { [key]: presenceOf(current) },
           after: { [key]: value },
           hashParts,
         });
       }
       const previewHash = previewHashOf(hashParts);
-      await assertPreviewFresh(args, previewHash, services, audit);
+      await assertPreviewFresh(args, previewHash, services, audit, { additive: current === undefined });
       if (scope === 'permanent') {
         const shared = services.environmentConfig.getSharedConfig();
         if (shared) {

@@ -262,8 +262,9 @@ export function buildAiTools(
         'This tool returns request data AND a structured task. You MUST:\n' +
         '  1. Review task.requestSummary — find ALL hardcoded values: API keys/tokens, base URLs, tenant IDs, user IDs, hostnames, secrets.\n' +
         '  2. Combine task.heuristicSuggestions with your own findings.\n' +
-        '  3. Immediately call apply_env_vars with the complete list — do NOT ask for confirmation.\n\n' +
-        'This is a single-step workflow: read this response, perform the analysis, call apply_env_vars. Done.',
+        '  3. Call apply_env_vars with the complete list and dryRun:true, then show the user the returned diff.\n' +
+        '  4. When the user approves, repeat the same call without dryRun and with the returned previewHash.\n\n' +
+        'Writes are preview-bound: apply_env_vars refuses to write without a previewHash from step 3.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -289,9 +290,10 @@ export function buildAiTools(
         '  1. For each request in task.requests:\n' +
         '     a. Write a realistic JSON body (or form body) if the request sends data (POST/PUT/PATCH).\n' +
         '     b. Write pm.test() assertion scripts: status code, response schema, key fields.\n' +
-        '  2. Immediately call apply_request_enhancements with all your results — do NOT ask for confirmation.\n' +
-        '  3. If task.hasMore is true, call ai_enhance_collection again with task.nextOffset to continue.\n\n' +
-        'This is a self-continuing workflow: read, write bodies/scripts, apply, repeat until done.',
+        '  2. Call apply_request_enhancements with all your results and dryRun:true, then show the user the returned diff.\n' +
+        '  3. When the user approves, repeat the same call without dryRun and with the returned previewHash.\n' +
+        '  4. If task.hasMore is true, call ai_enhance_collection again with task.nextOffset to continue.\n\n' +
+        'Writes are preview-bound: apply_request_enhancements refuses to write without a previewHash from step 2.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -340,7 +342,7 @@ export function buildAiTools(
         '  1. Review task.untestedRequests (no assertions) and task.untestedOperations (no request at all).\n' +
         '  2. For untestedRequests: call ai_enhance_collection to add assertions.\n' +
         '  3. For untestedOperations: call generate_scenarios to create negative/edge-case requests.\n' +
-        '  4. Do NOT ask for confirmation — proceed immediately with the highest-impact gap first.\n\n' +
+        '  4. Start with the highest-impact gap. Writes made by those tools are preview-bound: preview with dryRun:true and apply with the returned previewHash.\n\n' +
         'Self-continuing workflow: after each tool call check coverage again and continue until gaps are closed.',
       inputSchema: {
         type: 'object',
@@ -364,8 +366,8 @@ export function buildAiTools(
         'This tool returns collection context AND a structured task. You MUST:\n' +
         '  1. Determine: method, URL (using existing {{vars}} from the collection), headers, body, and expected status.\n' +
         '  2. Call create_request with the resolved details.\n' +
-        '  3. Immediately call set_request_script (phase: "post-response") with pm.test() assertions that verify the intent.\n' +
-        '  4. Do NOT ask for confirmation — implement the full request + assertions in one shot.\n\n' +
+        '  3. Call set_request_script (phase: "post-response") with pm.test() assertions and dryRun:true, then apply it with the returned previewHash.\n' +
+        '  4. Writes that change existing content are preview-bound; show the user the diff before applying.\n\n' +
         'Example intents: "Test that creating a user with a duplicate email returns 409", ' +
         '"Verify that GET /orders without auth returns 401".',
       inputSchema: {

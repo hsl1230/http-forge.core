@@ -35,12 +35,13 @@ export type { PlatformAdapters, ServiceIdentifier } from './di';
 // ============================================================
 export { countRequests, decodeFolderPath, encodeFolderName, enumerateFolders, flattenRequests, normalizeFolderInput } from './runtime/mcp-collection-utils';
 export type { FlatRequest } from './runtime/mcp-collection-utils';
-export { applyMcpBodyTruncation, CACHE_BUSTING_TOOLS, dispatchGenericTool } from './runtime/mcp-dispatcher';
+export { applyMcpBodyTruncation, CACHE_BUSTING_TOOLS, dispatchGenericTool, finalizeMcpResult } from './runtime/mcp-dispatcher';
+export { applyToolProfile, assertToolAllowed, DEFAULT_MCP_TOOL_PROFILE } from './runtime/mcp-tool-profiles';
 export type { McpDispatchServices, McpRunCallbacks } from './runtime/mcp-dispatcher';
 export { buildPromptResult, MCP_PROMPTS } from './runtime/mcp-prompts';
 export { findOpenApiResponseSchema, loadOpenApiSpecFile, validateResponseAgainstSchema, validateResponseAgainstSpec } from './infrastructure/contract/response-contract';
 export { runMaintenanceWorkflow } from './infrastructure/maintenance/maintenance-workflow';
-export { SharedProposalRegistry, proposalHashOf } from './infrastructure/proposals/shared-proposal-registry';
+export { PROPOSAL_SCHEMA_VERSION, proposalRegistryDirectory, SharedProposalRegistry, proposalHashOf } from './infrastructure/proposals/shared-proposal-registry';
 export type { SharedProposalInput, SharedProposalKind, SharedProposalRecord, SharedProposalState } from './infrastructure/proposals/shared-proposal-registry';
 export type { MaintenanceAction, MaintenancePolicy, MaintenanceReport } from './infrastructure/maintenance/maintenance-workflow';
 export type { ContractValidationError, ContractValidationResult } from './infrastructure/contract/response-contract';

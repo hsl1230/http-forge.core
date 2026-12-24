@@ -140,7 +140,7 @@ describe('MCP shared result envelope', () => {
     expect(preview.previewHash).toMatch(/^[a-f0-9]{64}$/);
     expect(ctx.services.collection.updateRequest).not.toHaveBeenCalled();
 
-    const applied = await handler.handle(ctx) as Record<string, unknown>;
+    const applied = await handler.handle({ ...ctx, args: { ...ctx.args, previewHash: preview.previewHash } }) as Record<string, unknown>;
     for (const key of REQUIRED_KEYS) expect(applied).toHaveProperty(key);
     expect(applied.updated).toBe(true);
     expect(applied.request).toBe('Get User');
