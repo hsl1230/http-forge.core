@@ -1,10 +1,25 @@
-## 1.3.0 - 2026-12-19
 # Changelog
 
 All notable changes to @http-forge/core will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## 1.3.0 - 2026-12-24
+### Added
+
+- **MCP agent contract:** shared additive result envelope (`withMcpResultEnvelope`) alongside the envelope-first helper, precise `outputSchema` values for diagnosis/run/compare tools, uniform `detail: "summary"` projection, a 64 KB dispatcher byte budget with explicit truncation metadata and a follow-up `detail:summary` action, and structured `outputSchema` validation helpers.
+- **Agent-native MCP tools and capabilities:** `get_run_baseline`, `list_run_history` (status/environment/baseline/flaky evidence), `list_proposals` / `get_proposal` / `reject_proposal`, and `validate_response_contract`; four guided prompts (`diagnose-and-repair`, `drift-maintenance`, `assertion-quality`, `run-review`); and bounded `http-forge://` resources (collections, suites, runs, agent guide) advertised by both servers.
+- **Safety and audit:** MCP result-boundary redaction for headers/query/bodies/environment variables/response excerpts; Copilot Chat inline-data untrusted markers and redaction; mutation previews (`dryRun`) with diff/target/validation and SHA-256 `previewHash`; metadata-only mutation audit log at `.http-forge/audit/mutations.jsonl`; audit provenance (`source`, optional actor/summary/runId), bounded retention and local readers; shared proposal registry for assertion-repair and structural-improvement proposals with explicit apply/reject states, diffs and hash checks.
+- **Diagnosis and evaluation:** cross-request cascade grouping from suite order/variable references; run-history baseline inference and flaky classification requiring at least three comparable runs; deterministic response-vs-OpenAPI validation; assertion-quality rubric; opt-in live-model evaluation harness; opt-in local count-only AI-loop metrics including distinct artifact-retention outcomes.
+- **Automation:** report-only drift maintenance workflow (`runMaintenanceWorkflow`) with conflict blocking and timeout-friendly action plan output; `mcp.toolProfile` profiles (`full`, `read-only`, `execution`, `diagnose`, `maintain`, `author`).
+- **MCP tool profile enforcement:** default `mcp.toolProfile` is now `execution` (was `full`); agents get read, run and diagnose tools but no authoring writes unless the workspace widens the profile. Calls to tools outside the active profile fail with `FORBIDDEN` and name the setting to change. Profile membership: `diagnose` no longer includes `apply_assertion_repair`; `maintain` is now report-only (drift, coverage, spec validation, suggestions, proposals; no writes or deletes); `author` gains `list_proposals`, `get_proposal`, `reject_proposal` and `apply_assertion_repair`. Flat-mode run tools (`request__…`, `collection__…`, `folder__…`, `suite__…`) are now included in `execution`, `diagnose` and `maintain` instead of being silently dropped.
+- **`mcp.mutationPreview` and `mcp.maxOutputBytes` configuration:** `mcp.mutationPreview` (`required` | `optional`) and `mcp.maxOutputBytes` (4 KiB–1 MiB, default 64 KiB) configuration. To restore the old behaviour set `"mcp": { "mutationPreview": "optional" }` in `http-forge.config.json`.
+- **Proposals persist across restarts:** in `.http-forge/proposals/<id>.json` (schema version 1, written atomically, mode 0600). Records stuck in `applying` reset to `pending`; applied/rejected records older than 30 days are pruned; corrupt files are skipped.
+- **`finalizeMcpResult` boundary exported:** redaction → `detail` projection → byte budget; `assertToolAllowed` and `DEFAULT_MCP_TOOL_PROFILE` exported.
+
+### Changed
+
 
 - MCP tool descriptions for P0 tools now include examples and name-vs-ID guidance.
 - Production bundle budget raised from 920 KB to 980 KB for the agent-native backlog additions.

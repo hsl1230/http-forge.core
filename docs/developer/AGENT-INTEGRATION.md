@@ -50,7 +50,8 @@ tokens, passwords, or API keys into prompts, docs, or committed config files.
 Use the CLI in `--agent` mode for deterministic JSON:
 
 ```bash
-http-forge diagnose --run-id <runId> --agent
+http-forge diagnose --run-id <runId> --agent          # includes cascadeGroups and flaky evidence
+http-forge proposals list --state pending --agent     # proposals recorded by MCP tools
 http-forge validate-response --spec openapi.json --method GET --path /users/1 --body-file response.json
 ```
 
@@ -58,9 +59,9 @@ http-forge validate-response --spec openapi.json --method GET --path /users/1 --
 
 Set `mcp.toolProfile` in `http-forge.config.json`:
 
-- `full` — all tools (backward-compatible default)
+- `full` — all tools
 - `read-only` — tools explicitly marked `readOnlyHint`; never exposes writers
-- `execution` — read + run/poll/diagnose tools
+- `execution` — read + run/poll/diagnose tools (default)
 - `diagnose` — execution + diagnosis/repair-preview tools
 - `maintain` — diagnosis + management/discovery/drift/QA
 - `author` — collection/suite/request/script editing tools
